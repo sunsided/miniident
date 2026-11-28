@@ -1,7 +1,7 @@
 //! An `O(N²)` identifiability assessment that tracks the extreme eigenpairs over time.
 
 use super::{Identifiability, IdentifiabilityReport, rls_covariance};
-use crate::linalg::{abs, is_nan, sqrt_clamped, symmetric_eigen};
+use crate::linalg::{abs, dot, is_nan, multiply, sqrt_clamped, symmetric_eigen};
 use minikalman::matrix::{MatrixDataType, MatrixMut};
 use minikalman::rls::{Forgetting, RecursiveLeastSquares};
 
@@ -219,20 +219,6 @@ fn min_diagonal<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> Option<T>
         .enumerate()
         .filter_map(|(i, row)| row.get(i).copied())
         .reduce(min)
-}
-
-/// `M·v`.
-fn multiply<T: MatrixDataType, const N: usize>(m: &[[T; N]; N], v: &[T; N]) -> [T; N] {
-    m.map(|row| dot(&row, v))
-}
-
-/// `aᵀ·b`.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
-)]
-fn dot<T: MatrixDataType, const N: usize>(a: &[T; N], b: &[T; N]) -> T {
-    a.iter().zip(b).fold(T::zero(), |sum, (&x, &y)| sum + x * y)
 }
 
 /// The smaller of two values; a NaN wins, so that it stays visible.

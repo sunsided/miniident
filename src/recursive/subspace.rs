@@ -1,6 +1,6 @@
 //! Recursive subspace tracking (PAST) and the state-space pair it identifies.
 
-use crate::linalg::invert_positive_definite;
+use crate::linalg::{dot, invert_positive_definite, is_positive, multiply, symmetrized};
 use minikalman::matrix::MatrixDataType;
 
 /// A state-space pair `(A, C)` of a model with `R` states and `NY` outputs, in the
@@ -132,15 +132,7 @@ impl<T: MatrixDataType, const M: usize, const R: usize> Past<T, M, R> {
             }
         }
 
-        let two = T::one() + T::one();
-        let p = self.p;
-        for (i, row) in self.p.iter_mut().enumerate() {
-            for (x, column) in row.iter_mut().zip(&p) {
-                if let Some(&mirror) = column.get(i) {
-                    *x = (*x + mirror) / two;
-                }
-            }
-        }
+        self.p = symmetrized(&self.p);
     }
 }
 
@@ -205,14 +197,6 @@ fn identity_rows<T: MatrixDataType, const ROWS: usize, const C: usize>() -> [[T;
     m
 }
 
-/// `W·y` for `W` (`M` × `R`).
-fn multiply<T: MatrixDataType, const M: usize, const R: usize>(
-    w: &[[T; R]; M],
-    y: &[T; R],
-) -> [T; M] {
-    w.map(|row| dot(&row, y))
-}
-
 /// `Wᵀ·z` for `W` (`M` × `R`).
 #[expect(
     clippy::arithmetic_side_effects,
@@ -230,23 +214,6 @@ fn transpose_multiply<T: MatrixDataType, const M: usize, const R: usize>(
     }
 
     out
-}
-
-/// `aᵀ·b`.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
-)]
-fn dot<T: MatrixDataType, const N: usize>(a: &[T; N], b: &[T; N]) -> T {
-    a.iter().zip(b).fold(T::zero(), |sum, (&x, &y)| sum + x * y)
-}
-
-/// `x > 0`, and `false` for NaN.
-fn is_positive<T: MatrixDataType>(x: T) -> bool {
-    matches!(
-        x.partial_cmp(&T::zero()),
-        Some(core::cmp::Ordering::Greater)
-    )
 }
 
 #[cfg(test)]
