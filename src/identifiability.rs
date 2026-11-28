@@ -314,7 +314,10 @@ pub fn prior_ratio<T: MatrixDataType, const N: usize>(
 /// earlier identification run; `None` if `P₀` is not positive definite. `O(N³)`.
 ///
 /// It solves the generalized eigenproblem `P·v = λ·P₀·v` through the Cholesky factor
-/// `P₀ = L·Lᵀ`, as the eigenvalues of `L⁻¹·P·L⁻ᵀ`. Only the lower triangle of `P₀` is read.
+/// `P₀ = L·Lᵀ`, as the eigenvalues of `L⁻¹·P·L⁻ᵀ`. Only the lower triangle of `P₀`,
+/// diagonal included, is read, so a matrix with only that triangle filled is enough. A
+/// factor exists only if every diagonal entry of `P₀` is positive, so
+/// [`variance_ratio`](PriorReport::variance_ratio) never divides by zero or NaN.
 #[must_use]
 pub fn prior_ratio_full<T: MatrixDataType, const N: usize>(
     p: &[[T; N]; N],
@@ -651,6 +654,24 @@ mod tests {
         // The informed direction shrinks to 1/(1 + φᵀ·P₀·φ) = 1/1.8.
         assert!((e.values[0] - 1.0 / 1.8).abs() < 1e-9, "{e:?}");
         assert!((e.values[1] - 1.0).abs() < 1e-9, "{e:?}");
+    }
+
+    #[test]
+    fn full_prior_reads_the_lower_triangle_only() {
+        let lower_only = [[4.0, 0.0, 0.0], [1.8, 1.0, 0.0], [0.0, 0.3, 2.0]];
+        let p = [[0.5, 0.1, 0.0], [0.1, 0.2, -0.05], [0.0, -0.05, 1.5]];
+        assert_eq!(
+            prior_ratio_full(&p, &lower_only),
+            prior_ratio_full(&p, &CORRELATED_PRIOR)
+        );
+    }
+
+    #[test]
+    fn full_prior_rejects_a_zero_or_nan_diagonal() {
+        let p = [[1.0, 0.0], [0.0, 1.0]];
+        assert!(prior_ratio_full(&p, &[[1.0, 0.0], [0.0, 0.0]]).is_none());
+        assert!(prior_ratio_full(&p, &[[f64::NAN, 0.0], [0.0, 1.0]]).is_none());
+        assert!(prior_ratio_full(&p, &[[1.0, 0.0], [0.0, f64::NAN]]).is_none());
     }
 
     #[test]
