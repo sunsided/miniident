@@ -306,8 +306,8 @@ mod tests {
         );
     }
 
-    /// The stored weakest vector `(1, 1)/√2` is exactly the λ_max eigenvector of the next,
-    /// broken covariance, and λ_max equals the Gershgorin shift, so `(σ·I − P̃)·v = 0` and
+    /// The stored weakest vector `(1, 1)/√2` is exactly the `λ_max` eigenvector of the next,
+    /// broken covariance, and `λ_max` equals the Gershgorin shift, so `(σ·I − P̃)·v = 0` and
     /// the iteration cannot move. The tracker must re-seed instead of trusting the vector.
     #[test]
     fn a_stalled_iteration_reseeds() {
