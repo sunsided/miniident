@@ -93,7 +93,7 @@ pub mod prelude {
     };
     pub use crate::information::InformationMatrix;
     pub use crate::prbs::Prbs;
-    pub use crate::recursive::{RecursiveIv, Rpem};
+    pub use crate::recursive::{Past, RecursiveIv, Rpem};
     pub use crate::sensitivity::{Sensitivity, jacobian};
     pub use crate::validation::{
         Consistency, ConsistencyReport, ConsistencyStatus, CorrelationStatus, CrossCorrelation,

@@ -12,9 +12,15 @@
 //!   sensitivity `ψ = ∂ŷ/∂θ` the caller propagates, e.g. with
 //!   [`Sensitivity`](crate::sensitivity::Sensitivity), so it also covers output-error and
 //!   grey-box models, where no linear regressor exists.
+//! - [`Past`]: recursive subspace tracking. It follows the range of the extended
+//!   observability matrix from stacked outputs, and
+//!   [`observability_pair`](Past::observability_pair) reads a black-box state-space model
+//!   `(A, C)` from it.
 
 mod iv;
 mod rpem;
+mod subspace;
 
 pub use iv::RecursiveIv;
 pub use rpem::Rpem;
+pub use subspace::{Past, StateSpacePair};
