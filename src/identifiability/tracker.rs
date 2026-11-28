@@ -110,8 +110,12 @@ impl<T: MatrixDataType, const N: usize> IdentifiabilityTracker<T, N> {
             return self.seed(p, &scaled);
         };
 
-        let worst = power_iterate(&scaled, previous.worst, self.iterations);
-        let weakest = power_iterate(&shifted(&scaled), previous.weakest, self.iterations);
+        let (Some(worst), Some(weakest)) = (
+            power_iterate(&scaled, previous.worst, self.iterations),
+            power_iterate(&shifted(&scaled), previous.weakest, self.iterations),
+        ) else {
+            return self.seed(p, &scaled);
+        };
         let largest = rayleigh(&scaled, &worst);
         let smallest = rayleigh(&scaled, &weakest);
         let smallest = min_diagonal(&scaled).map_or(smallest, |d| min(smallest, d));
@@ -135,8 +139,13 @@ impl<T: MatrixDataType, const N: usize> IdentifiabilityTracker<T, N> {
     }
 }
 
-/// `v` after `iterations` steps `v ← M·v / ‖M·v‖`. Stops early, keeping `v`, if `M·v` is
-/// zero, because every vector is then an eigenvector.
+/// `v` after `iterations` steps `v ← M·v / ‖M·v‖`, or `None` if the iteration stalls.
+///
+/// `M·v = 0` means that `v` lies in the null space of `M`. For `M = 0`, every vector is an
+/// eigenvector, and `v` is kept. Otherwise `v` is an eigenvector of the eigenvalue `0`,
+/// which a positive semi-definite `M` has as its *smallest*, and the iteration cannot leave
+/// it: the caller must re-seed. This happens when the tracked vector of the previous call is
+/// exactly the eigenvector of the other extreme of the new covariance.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
@@ -145,18 +154,23 @@ fn power_iterate<T: MatrixDataType, const N: usize>(
     m: &[[T; N]; N],
     mut v: [T; N],
     iterations: usize,
-) -> [T; N] {
+) -> Option<[T; N]> {
     for _ in 0..iterations {
         let w = multiply(m, &v);
         let norm = sqrt_clamped(dot(&w, &w));
         if norm <= T::zero() {
-            break;
+            return is_zero(m).then_some(v);
         }
 
         v = w.map(|x| x / norm);
     }
 
-    v
+    Some(v)
+}
+
+/// `true` if every entry of `m` is zero.
+fn is_zero<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> bool {
+    m.as_flattened().iter().all(|&x| x == T::zero())
 }
 
 /// The Rayleigh quotient `vᵀ·M·v` of a unit vector `v`.
@@ -290,6 +304,22 @@ mod tests {
             tracker.assess_array(&negative).status,
             IdentifiabilityStatus::Unidentified
         );
+    }
+
+    /// The stored weakest vector `(1, 1)/√2` is exactly the λ_max eigenvector of the next,
+    /// broken covariance, and λ_max equals the Gershgorin shift, so `(σ·I − P̃)·v = 0` and
+    /// the iteration cannot move. The tracker must re-seed instead of trusting the vector.
+    #[test]
+    fn a_stalled_iteration_reseeds() {
+        let criteria = Identifiability::new([1.0, 1.0], 0.999);
+        let mut tracker = IdentifiabilityTracker::new(criteria, 3);
+        let _healthy = tracker.assess_array(&[[1.0, -0.5], [-0.5, 1.0]]);
+
+        // Eigenvalues 3 along (1, 1) and −1 along (1, −1); the diagonal is positive.
+        let broken = [[1.0, 2.0], [2.0, 1.0]];
+        let r = tracker.assess_array(&broken);
+        assert_eq!(r.status, IdentifiabilityStatus::Unidentified, "{r:?}");
+        assert_eq!(r, criteria.assess_array(&broken));
     }
 
     #[test]
