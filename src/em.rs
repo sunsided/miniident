@@ -23,8 +23,8 @@
 //!
 //! 3. Repeat until `Q` and `R` settle. Each iteration does not decrease the likelihood.
 //!
-//! Everything here works on one step at a time, so the history can live in any storage,
-//! and the module itself allocates nothing.
+//! Everything here works on one step at a time. [`NoiseEm`] is a fixed-size accumulator
+//! and needs no allocation; the recorded history is the caller's, in whatever storage fits.
 
 use crate::linalg::invert_positive_definite;
 use minikalman::matrix::MatrixDataType;

@@ -323,6 +323,8 @@ mod tests {
             assert!((a - b).abs() < 1e-12, "{inverse:?}");
         }
         assert!(invert_positive_definite(&[[1.0, 2.0], [2.0, 1.0]]).is_none());
+        assert!(invert_positive_definite(&[[f64::NAN, 0.0], [0.0, 1.0]]).is_none());
+        assert!(invert_positive_definite(&[[1.0, 0.0], [0.0, f64::INFINITY]]).is_none());
     }
 
     #[test]
