@@ -131,9 +131,15 @@ impl<T: MatrixDataType, const N: usize> IdentifiabilityTracker<T, N> {
 
         // The eigenvalues ascend. N = 0 has no eigenpair, and nothing to track.
         let worst = e.values.last().copied().zip(e.vectors.last().copied());
-        if let (Some(&worst), Some(&weakest)) = (e.vectors.last(), e.vectors.first()) {
-            self.vectors = Some(Extremes { worst, weakest }).filter(|e| !has_nan(e));
-        }
+        // The decomposition of a NaN covariance is meaningless, even where its vectors are
+        // finite: keep nothing, so that the next call seeds again.
+        let meaningful = !e.values.iter().any(|&v| is_nan(v));
+        self.vectors = match (e.vectors.last(), e.vectors.first()) {
+            (Some(&worst), Some(&weakest)) if meaningful => {
+                Some(Extremes { worst, weakest }).filter(|e| !has_nan(e))
+            }
+            _ => None,
+        };
 
         self.criteria.report(p, worst, e.values.first().copied())
     }
@@ -349,8 +355,7 @@ mod tests {
         assert_eq!(seeded, criteria.assess_array(&p));
         let nan = tracker.assess_array(&[[f64::NAN, 0.0], [0.0, 0.001]]);
         assert_eq!(nan.status, IdentifiabilityStatus::Unidentified);
-        // A NaN covariance now re-seeds; whatever is kept must be free of NaN.
-        assert!(tracker.vectors.is_none_or(|e| !has_nan(&e)));
+        assert!(tracker.vectors.is_none());
         assert_eq!(tracker.assess_array(&p), criteria.assess_array(&p));
     }
 
