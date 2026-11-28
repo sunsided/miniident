@@ -62,7 +62,7 @@ covariance. It is not a toolbox for offline black-box identification of recorded
 | Module            | Contents |
 | ----------------- | -------- |
 | `identifiability` | `Identifiability::assess_rls`, `assess_block` (augmented EKF/UKF), `assess`: per-parameter σ and σ/tolerance, worst-determined parameter combination, strongest correlated pair, verdict `Identified` / `Correlated` / `Unidentified`; `prior_ratio` / `prior_ratio_rls` (diagonal `P₀`) and `prior_ratio_full` (correlated `P₀`): how much of `P` is still the prior; `IdentifiabilityTracker`: the same verdict at `O(N²)` per call by power iteration on the extreme eigenpairs, warm-started from the previous call |
-| `excitation`      | `ExcitationMonitor` on the regressors (`for_rls` copies the estimator's μ): `Warmup` / `Insufficient` / `IllConditioned` / `Sufficient`, weakest direction, number of deficient directions |
+| `excitation`      | `ExcitationMonitor` on the regressors (`for_rls` copies the estimator's μ): `Warmup` / `Insufficient` / `IllConditioned` / `Sufficient`, weakest direction, number of deficient directions; `ExcitationThresholds::weighted` for weighted (e.g. `1/σ²`) input |
 | `information`     | Exponentially weighted information matrix from regressors or grey-box output sensitivities; log-determinant (D-optimality) |
 | `sensitivity`     | `Sensitivity`: propagates `∂y/∂θ` of a grey-box model `x_{k+1} = f(x, u, θ)`, `y = h(x, u, θ)` from its Jacobians, open loop or, with `correct`, closed loop through a filter's gain (the predictor sensitivity `∂ŷ_{k|k−1}/∂θ`); `jacobian` fills them by central differences |
 | `design`          | Excitation design: score candidate inputs by the information they add (`DOptimal`, `EOptimal`, `Along` a direction such as `worst_direction`), predicted from regressors (`regressor_increment`) or grey-box sensitivities (`sensitivity_increment`); `InputLimits` for amplitude and rate; `best` picks |
@@ -118,7 +118,9 @@ combination the steady state cannot see.
 `cargo run --example greybox-sensitivity` does the same for a motor with smooth Coulomb
 friction, `v_{k+1} = a·v + b·u − c·tanh(v/ε)`, which has no linear regressor: `Sensitivity`
 propagates `∂y/∂θ` through the model's Jacobians into `ExcitationMonitor::update_sensitivity`,
-which turns `IllConditioned` at rest along the combination the steady state cannot see.
+which turns `IllConditioned` at rest along the combination the steady state cannot see, and
+`Insufficient` once that combination has faded. The sensitivities carry the weight `1/σ²`, so
+the example scales the thresholds by the same weight with `ExcitationThresholds::weighted`.
 
 ## Roadmap
 
