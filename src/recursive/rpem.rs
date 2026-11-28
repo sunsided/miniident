@@ -203,6 +203,14 @@ mod tests {
     }
 
     #[test]
+    fn trace_bound_defaults_to_the_prior_trace_and_can_be_turned_off() {
+        let mut estimator = Rpem::<f64, 2>::try_new([0.0; 2], 100.0, 0.99, 0.01).unwrap();
+        assert_eq!(estimator.trace_bound(), Some(200.0));
+        estimator.set_trace_bound(None);
+        assert_eq!(estimator.trace_bound(), None);
+    }
+
+    #[test]
     fn windup_guard_bounds_the_trace() {
         let mut rpem = Rpem::<f32, 2>::try_new([0.0; 2], 100.0, 0.99, 0.01).unwrap();
         // Only the first direction is excited, for longer than an unguarded f32 P survives.

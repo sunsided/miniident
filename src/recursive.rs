@@ -34,20 +34,30 @@ pub use iv::RecursiveIv;
 pub use rpem::Rpem;
 pub use subspace::{Past, StateSpacePair};
 
+use crate::linalg::is_nan;
 use minikalman::matrix::MatrixDataType;
 
 /// The forgetting factor of one step under the windup guard: `μₖ = clamp(tr(P)/c, μ, 1)`
 /// for `trace = tr(P)` and the trace bound `c`, or `μ` without a bound.
 ///
-/// A NaN trace gives `μ`, so that a diverged `P` stays visible instead of being frozen.
+/// For traces that are not finite:
+///
+/// - a trace of at least `c`, `+∞` included, gives `1`: forgetting stops;
+/// - a trace of at most `μ·c`, zero, negative or `−∞` included, gives `μ`;
+/// - a NaN trace or a NaN bound gives `μ`: the guard steps aside, so that a diverged `P`
+///   stays visible instead of being held in place.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
 )]
 fn effective_forgetting<T: MatrixDataType>(mu: T, trace: T, bound: Option<T>) -> T {
-    let Some(bound) = bound else {
+    let Some(bound) = bound.filter(|&c| !is_nan(c)) else {
         return mu;
     };
+
+    if is_nan(trace) {
+        return mu;
+    }
 
     if trace >= bound {
         return T::one();
@@ -64,4 +74,35 @@ fn effective_forgetting<T: MatrixDataType>(mu: T, trace: T, bound: Option<T>) ->
 )]
 fn initial_trace_bound<T: MatrixDataType, const N: usize>(p0: T) -> T {
     (0..N).fold(T::zero(), |sum, _| sum + p0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_forgetting_covers_every_case() {
+        let c = Some(10.0);
+        assert_eq!(effective_forgetting(0.9, 5.0, None), 0.9, "no guard");
+        assert_eq!(effective_forgetting(0.9, 5.0, c), 0.9, "trace below μ·c");
+        assert_eq!(
+            effective_forgetting(0.9, 9.5, c),
+            0.95,
+            "trace between μ·c and c"
+        );
+        assert_eq!(effective_forgetting(0.9, 10.0, c), 1.0, "trace at c");
+        assert_eq!(effective_forgetting(0.9, f64::INFINITY, c), 1.0, "+∞ trace");
+        assert_eq!(
+            effective_forgetting(0.9, f64::NEG_INFINITY, c),
+            0.9,
+            "−∞ trace"
+        );
+        assert_eq!(effective_forgetting(0.9, -1.0, c), 0.9, "negative trace");
+        assert_eq!(effective_forgetting(0.9, f64::NAN, c), 0.9, "NaN trace");
+        assert_eq!(
+            effective_forgetting(0.9, 5.0, Some(f64::NAN)),
+            0.9,
+            "NaN bound"
+        );
+    }
 }
