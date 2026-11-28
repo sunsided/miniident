@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0](https://github.com/sunsided/miniident/releases/tag/v0.1.0) - 2026-11-28
+
+### Added
+
+- Add EM on the RTS smoother for the noise covariances
+- Add recursive subspace tracking with PAST
+- Add the recursive prediction-error method
+- Add recursive instrumental variables
+- Add weighted excitation thresholds for sensitivity input
+- Add an O(N²) identifiability tracker
+- Add closed-loop sensitivities through a filter's gain
+- Support a full-matrix prior in prior_ratio
+- Add excitation design by D- and E-optimality
+- Add model validation on the innovations
+
+### Fixed
+
+- Fix numerical robustness of RecursiveIv and Rpem
+
+### Changed
+
+- Make the windup guard's handling of non-finite traces explicit
+- Test non-finite input to the SPD inverse and reword the EM docs
+- Say when RPEM updates P
+- Keep no tracked vectors from a NaN covariance
+- Re-seed the tracker when a power iteration produces NaN
+- Quote identifiers in the stalled-iteration test docs
+- Re-seed the tracker when a power iteration stalls
+- Compare the I32F32 verdict with f64 at every step
+- State and test the diagonal invariant of prior_ratio_full
+- Exercise fixed point end to end
+- Pin the coordinate change of Along::from_scaled
+- Tighten the whiteness calibration and pin the NIS bounds
+- Sync fuzz lockfile with the 0.1.0-alpha.2 version
+
 ## [0.1.0-alpha.2](https://github.com/sunsided/miniident/releases/tag/v0.1.0-alpha.2) - 2026-11-24
 
 ### Added
