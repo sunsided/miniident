@@ -112,6 +112,28 @@ mod tests {
     }
 
     #[test]
+    fn from_scaled_scores_the_worst_identified_combination() {
+        use crate::identifiability::Identifiability;
+
+        // P = G⁻¹ with mixed tolerances. The worst combination d of the scaled covariance
+        // T⁻¹·P·T⁻¹ has the variance λ_max, so the information along it is 1/λ_max.
+        let g: [[f64; 2]; 2] = [[50.0, -20.0], [-20.0, 10.0]];
+        let det: f64 = 50.0 * 10.0 - 20.0 * 20.0;
+        let p = [[10.0 / det, 20.0 / det], [20.0 / det, 50.0 / det]];
+        let tolerance = [0.1, 2.0];
+        let report = Identifiability::new(tolerance, 0.99).assess_array(&p);
+        let worst_variance = report.worst_relative_std_dev * report.worst_relative_std_dev;
+
+        let score = Along::from_scaled(&report.worst_direction, &tolerance)
+            .score(&g)
+            .unwrap();
+        assert!(
+            (score - 1.0 / worst_variance).abs() < 1e-9,
+            "{score} vs {worst_variance}"
+        );
+    }
+
+    #[test]
     fn from_scaled_multiplies_by_the_tolerance() {
         let a = Along::from_scaled(&[1.0, -1.0], &[0.1, 2.0]);
         assert_eq!(a.direction(), &[0.1, -2.0]);
