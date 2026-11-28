@@ -5,6 +5,7 @@
 //! with a real estimator instead.
 
 mod design;
+mod em;
 #[cfg(feature = "fixed")]
 mod fixed_point;
 mod forgetting;

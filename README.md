@@ -68,6 +68,7 @@ covariance. It is not a toolbox for offline black-box identification of recorded
 | `design`          | Excitation design: score candidate inputs by the information they add (`DOptimal`, `EOptimal`, `Along` a direction such as `worst_direction`), predicted from regressors (`regressor_increment`) or grey-box sensitivities (`sensitivity_increment`); `InputLimits` for amplitude and rate; `best` picks |
 | `validation`      | Model validation on the innovations: `Whiteness` (Box–Pierce over `L` lags), `CrossCorrelation` (input vs. innovation per lag, with the offending lag), `Consistency` (windowed NIS/NEES against `χ²` bounds: `Overconfident` / `Underconfident`); `normalized_innovation` for RLS |
 | `recursive`       | Estimators for where RLS is biased: `RecursiveIv` (recursive instrumental variables, consistent under coloured noise), `Rpem` (recursive prediction-error method for any predictor whose `∂ŷ/∂θ` is propagated, e.g. output-error and grey-box models, with a stability projection), `Past` (recursive subspace tracking; `observability_pair` reads a black-box `(A, C)` from stacked outputs) |
+| `em`              | Expectation maximization on minikalman's RTS smoother: `NoiseEm` accumulates the M-step for `Q` and `R` from a smoothed run, `lag_one_covariance` recomputes `Cov(xₖ₊₁, xₖ)` from the filtered history |
 | `prbs`            | Maximal-length PRBS, orders 2–32, bit hold for band limiting, dithering around an operating point |
 | `linalg`          | Jacobi symmetric eigen-decomposition (minikalman has Cholesky, but no eigen), Cholesky factor and log-determinant |
 
@@ -131,7 +132,7 @@ the example scales the thresholds by the same weight with `ExcitationThresholds:
 | 0.2 | Sensitivity propagation for grey-box models `x_{k+1} = f(x, u, θ)`, so `update_sensitivity` can be fed without hand-derived `∂y/∂θ`; identifiability relative to a diagonal prior (data vs. `P₀`) (this draft) |
 | 0.3 | Model validation on minikalman's innovations: whiteness over a lag window, input–residual cross-correlation, NIS/NEES consistency |
 | 0.4 | Excitation design: D-/E-optimal choice among candidate inputs under amplitude and rate limits; excitation along `worst_direction` |
-| later | Recursive IV/RPEM, recursive subspace identification, EM on the RTS smoother |
+| later | Recursive IV/RPEM, recursive subspace identification, EM on the RTS smoother (first versions in `recursive` and `em`; instrument projection for subspace identification and EM for `A`, `H` still open) |
 
 ## Open questions
 

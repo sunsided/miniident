@@ -13,7 +13,7 @@
 //! values inside the range of the type; for example, `I16F16` overflows when a variance of
 //! `100` is scaled by a tolerance of `0.02`. NaN input gives NaN output, not an error.
 
-use minikalman::matrix::{Logarithm, MatrixDataType};
+use minikalman::matrix::{Logarithm, MatrixData, MatrixDataType, MatrixMut, SquareMatrix};
 
 /// Upper bound on Jacobi sweeps. Convergence is quadratic; 5–10 sweeps are typical.
 const MAX_SWEEPS: usize = 50;
@@ -354,6 +354,25 @@ fn symmetrized<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> [[T; N]; N
     core::array::from_fn(|i| core::array::from_fn(|j| (m[i][j] + m[j][i]) / two))
 }
 
+/// The inverse of a symmetric positive-definite matrix, through minikalman's Cholesky
+/// factor; `None` if the matrix is not positive definite or a pivot is not finite. `O(N³)`.
+pub(crate) fn invert_positive_definite<T: MatrixDataType, const N: usize>(
+    m: &[[T; N]; N],
+) -> Option<[[T; N]; N]> {
+    let mut factor = *m;
+    let mut inverse = [[T::zero(); N]; N];
+    let mut factor_matrix = MatrixData::new_mut::<N, N, T>(factor.as_flattened_mut());
+    if !factor_matrix.cholesky_decompose_lower() {
+        return None;
+    }
+
+    factor_matrix.invert_l_cholesky(&mut MatrixData::new_mut::<N, N, T>(
+        inverse.as_flattened_mut(),
+    ));
+
+    Some(inverse)
+}
+
 /// `Σ_{k < len} a[k]·b[k]`.
 #[expect(
     clippy::arithmetic_side_effects,
@@ -420,6 +439,19 @@ mod tests {
                 assert!((a - lambda * b).abs() < 1e-12, "λ = {lambda}");
             }
         }
+    }
+
+    #[test]
+    fn inverts_a_positive_definite_matrix() {
+        let m: [[f64; 2]; 2] = [[4.0, 2.0], [2.0, 3.0]];
+        let inverse = invert_positive_definite(&m).unwrap();
+        let expected: [[f64; 2]; 2] = [[3.0 / 8.0, -2.0 / 8.0], [-2.0 / 8.0, 4.0 / 8.0]];
+        for (a, b) in inverse.as_flattened().iter().zip(expected.as_flattened()) {
+            assert!((a - b).abs() < 1e-12, "{inverse:?}");
+        }
+        assert!(invert_positive_definite(&[[1.0, 2.0], [2.0, 1.0]]).is_none());
+        assert!(invert_positive_definite(&[[f64::NAN, 0.0], [0.0, 1.0]]).is_none());
+        assert!(invert_positive_definite(&[[1.0, 0.0], [0.0, f64::INFINITY]]).is_none());
     }
 
     #[test]
@@ -501,7 +533,7 @@ mod tests {
 
     #[test]
     fn log_det_matches() {
-        let m = [[4.0, 2.0], [2.0, 3.0]];
+        let m: [[f64; 2]; 2] = [[4.0, 2.0], [2.0, 3.0]];
         assert!(
             (cholesky_log_det(&m).unwrap() - 8.0f64.ln()).abs() < 1e-12,
             "ln det = ln 8"

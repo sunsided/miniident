@@ -1,6 +1,7 @@
 //! Recursive subspace tracking (PAST) and the state-space pair it identifies.
 
-use minikalman::matrix::{MatrixData, MatrixDataType, MatrixMut, SquareMatrix};
+use crate::linalg::invert_positive_definite;
+use minikalman::matrix::MatrixDataType;
 
 /// A state-space pair `(A, C)` of a model with `R` states and `NY` outputs, in the
 /// coordinates of a subspace basis.
@@ -170,8 +171,7 @@ fn shifted_normal_equations<T: MatrixDataType, const M: usize, const R: usize, c
     (gram, cross)
 }
 
-/// `G⁻¹·B` for a symmetric positive-definite `G`, by minikalman's Cholesky inverse; `None`
-/// if `G` is not positive definite.
+/// `G⁻¹·B` for a symmetric positive-definite `G`; `None` if `G` is not positive definite.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
@@ -180,17 +180,7 @@ fn solve_symmetric<T: MatrixDataType, const R: usize>(
     g: &[[T; R]; R],
     b: &[[T; R]; R],
 ) -> Option<[[T; R]; R]> {
-    let mut factor = *g;
-    let mut inverse = [[T::zero(); R]; R];
-    let mut factor_matrix = MatrixData::new_mut::<R, R, T>(factor.as_flattened_mut());
-    if !factor_matrix.cholesky_decompose_lower() {
-        return None;
-    }
-
-    factor_matrix.invert_l_cholesky(&mut MatrixData::new_mut::<R, R, T>(
-        inverse.as_flattened_mut(),
-    ));
-
+    let inverse = invert_positive_definite(g)?;
     let mut out = [[T::zero(); R]; R];
     for (out_row, inv_row) in out.iter_mut().zip(&inverse) {
         for (&inv, b_row) in inv_row.iter().zip(b) {

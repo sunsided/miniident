@@ -65,6 +65,7 @@
 extern crate std;
 
 pub mod design;
+pub mod em;
 pub mod excitation;
 pub mod identifiability;
 pub mod information;
