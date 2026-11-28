@@ -19,6 +19,9 @@
 //!   samples as the plant's bandwidth needs. [`design`] picks, among candidate inputs, the
 //!   one that adds the most information (D- or E-optimal, or along the worst direction),
 //!   within amplitude and rate limits.
+//! - **Is the model right?** [`validation`] checks the estimator's innovations: are they
+//!   white, are they free of input correlation, and does the NIS match its `χ²` bounds? An
+//!   identified estimate of a wrong model fails these tests.
 //!
 //! ```mermaid
 //! flowchart LR
@@ -31,6 +34,7 @@
 //!   identifiability -- "Unidentified: excite again" --> prbs
 //!   identifiability -- "worst_direction" --> design["design: which input informs most?"]
 //!   design --> plant
+//!   rls -- "innovations, NIS" --> validation["validation: is the model right?"]
 //! ```
 //!
 //! ## Why the estimator's covariance
@@ -67,6 +71,7 @@ pub mod information;
 pub mod linalg;
 pub mod prbs;
 pub mod sensitivity;
+pub mod validation;
 
 pub use minikalman;
 
@@ -88,4 +93,9 @@ pub mod prelude {
     pub use crate::information::InformationMatrix;
     pub use crate::prbs::Prbs;
     pub use crate::sensitivity::{Sensitivity, jacobian};
+    pub use crate::validation::{
+        Consistency, ConsistencyReport, ConsistencyStatus, CorrelationStatus, CrossCorrelation,
+        CrossCorrelationReport, ValidationThresholds, Whiteness, WhitenessReport,
+        normalized_innovation,
+    };
 }
