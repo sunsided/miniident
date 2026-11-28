@@ -139,7 +139,8 @@ impl<T: MatrixDataType, const N: usize> IdentifiabilityTracker<T, N> {
     }
 }
 
-/// `v` after `iterations` steps `v ← M·v / ‖M·v‖`, or `None` if the iteration stalls.
+/// `v` after `iterations` steps `v ← M·v / ‖M·v‖`, or `None` if the iteration stalls or
+/// `‖M·v‖` is NaN.
 ///
 /// `M·v = 0` means that `v` lies in the null space of `M`. For `M = 0`, every vector is an
 /// eigenvector, and `v` is kept. Otherwise `v` is an eigenvector of the eigenvalue `0`,
@@ -158,6 +159,11 @@ fn power_iterate<T: MatrixDataType, const N: usize>(
     for _ in 0..iterations {
         let w = multiply(m, &v);
         let norm = sqrt_clamped(dot(&w, &w));
+        if is_nan(norm) {
+            // An overflowed or NaN product: the vector says nothing, re-seed.
+            return None;
+        }
+
         if norm <= T::zero() {
             return is_zero(m).then_some(v);
         }
@@ -323,6 +329,18 @@ mod tests {
     }
 
     #[test]
+    fn an_overflowing_iteration_reseeds() {
+        let criteria = Identifiability::new([1.0, 1.0], 0.99);
+        let mut tracker = IdentifiabilityTracker::new(criteria, 3);
+        let _healthy = tracker.assess_array(&[[1.0, 0.2], [0.2, 1.0]]);
+
+        // Finite, but P̃·v overflows to ∞, so the norm is NaN after ∞/∞.
+        let huge = [[1e308, 1e308], [1e308, 1e308]];
+        let r = tracker.assess_array(&huge);
+        assert_eq!(r, criteria.assess_array(&huge));
+    }
+
+    #[test]
     fn nan_does_not_poison_the_tracked_vectors() {
         let criteria = Identifiability::new([0.1, 0.1], 0.99);
         let mut tracker = IdentifiabilityTracker::new(criteria, 3);
@@ -331,7 +349,8 @@ mod tests {
         assert_eq!(seeded, criteria.assess_array(&p));
         let nan = tracker.assess_array(&[[f64::NAN, 0.0], [0.0, 0.001]]);
         assert_eq!(nan.status, IdentifiabilityStatus::Unidentified);
-        assert!(tracker.vectors.is_none());
+        // A NaN covariance now re-seeds; whatever is kept must be free of NaN.
+        assert!(tracker.vectors.is_none_or(|e| !has_nan(&e)));
         assert_eq!(tracker.assess_array(&p), criteria.assess_array(&p));
     }
 
