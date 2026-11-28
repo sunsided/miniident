@@ -13,6 +13,10 @@
 //! values inside the range of the type; for example, `I16F16` overflows when a variance of
 //! `100` is scaled by a tolerance of `0.02`. NaN input gives NaN output, not an error.
 
+mod ud;
+
+pub(crate) use ud::UdFactors;
+
 use minikalman::matrix::{Logarithm, MatrixData, MatrixDataType, MatrixMut, SquareMatrix};
 
 /// Upper bound on Jacobi sweeps. Convergence is quadratic; 5–10 sweeps are typical.
@@ -78,7 +82,7 @@ struct Rotation<T> {
 #[must_use]
 pub fn symmetric_eigen<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> SymmetricEigen<T, N> {
     let mut a = *m;
-    let mut v = identity();
+    let mut v = scaled_identity(T::one());
 
     for _ in 0..MAX_SWEEPS {
         if !sweep(&mut a, &mut v) {
@@ -89,9 +93,34 @@ pub fn symmetric_eigen<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> Sy
     sorted_eigen(&a, &v)
 }
 
-/// The `N` × `N` identity matrix.
-fn identity<T: MatrixDataType, const N: usize>() -> [[T; N]; N] {
-    core::array::from_fn(|i| core::array::from_fn(|j| if i == j { T::one() } else { T::zero() }))
+/// `c·I`: the `N` × `N` identity matrix scaled by `c`.
+pub(crate) fn scaled_identity<T: MatrixDataType, const N: usize>(c: T) -> [[T; N]; N] {
+    core::array::from_fn(|i| core::array::from_fn(|j| if i == j { c } else { T::zero() }))
+}
+
+/// `tr(M)`: the sum of the diagonal of `m`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
+)]
+pub(crate) fn trace<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> T {
+    m.iter()
+        .enumerate()
+        .filter_map(|(i, row)| row.get(i).copied())
+        .fold(T::zero(), |sum, x| sum + x)
+}
+
+/// `M·v` for `M` (`R` × `C`).
+pub(crate) fn multiply<T: MatrixDataType, const R: usize, const C: usize>(
+    m: &[[T; C]; R],
+    v: &[T; C],
+) -> [T; R] {
+    m.map(|row| dot(&row, v))
+}
+
+/// `aᵀ·b`.
+pub(crate) fn dot<T: MatrixDataType, const N: usize>(a: &[T; N], b: &[T; N]) -> T {
+    partial_dot(a, b, N)
 }
 
 /// All index pairs `(p, q)` with `p < q < N`, in the cyclic Jacobi order.
@@ -269,7 +298,7 @@ pub fn cholesky<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> Option<[[
     let mut l = [[T::zero(); N]; N];
 
     for j in 0..N {
-        let d = m[j][j] - dot(&l[j], &l[j], j);
+        let d = m[j][j] - partial_dot(&l[j], &l[j], j);
         if !is_positive(d) {
             return None;
         }
@@ -277,7 +306,7 @@ pub fn cholesky<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> Option<[[
         let ljj = d.square_root();
         l[j][j] = ljj;
         for i in (0..N).filter(|&i| i > j) {
-            l[i][j] = (m[i][j] - dot(&l[i], &l[j], j)) / ljj;
+            l[i][j] = (m[i][j] - partial_dot(&l[i], &l[j], j)) / ljj;
         }
     }
 
@@ -349,7 +378,7 @@ fn transposed<T: Copy, const N: usize>(m: &[[T; N]; N]) -> [[T; N]; N] {
     clippy::arithmetic_side_effects,
     reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
 )]
-fn symmetrized<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> [[T; N]; N] {
+pub(crate) fn symmetrized<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> [[T; N]; N] {
     let two = T::one() + T::one();
     core::array::from_fn(|i| core::array::from_fn(|j| (m[i][j] + m[j][i]) / two))
 }
@@ -378,7 +407,7 @@ pub(crate) fn invert_positive_definite<T: MatrixDataType, const N: usize>(
     clippy::arithmetic_side_effects,
     reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
 )]
-fn dot<T: MatrixDataType, const N: usize>(a: &[T; N], b: &[T; N], len: usize) -> T {
+fn partial_dot<T: MatrixDataType, const N: usize>(a: &[T; N], b: &[T; N], len: usize) -> T {
     a.iter()
         .zip(b)
         .take(len)
@@ -386,7 +415,7 @@ fn dot<T: MatrixDataType, const N: usize>(a: &[T; N], b: &[T; N], len: usize) ->
 }
 
 /// `x > 0`, and `false` for NaN.
-fn is_positive<T: MatrixDataType>(x: T) -> bool {
+pub(crate) fn is_positive<T: MatrixDataType>(x: T) -> bool {
     matches!(
         x.partial_cmp(&T::zero()),
         Some(core::cmp::Ordering::Greater)
