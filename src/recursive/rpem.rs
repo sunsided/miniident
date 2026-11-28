@@ -79,8 +79,11 @@ impl<T: MatrixDataType, const N: usize> Rpem<T, N> {
     }
 
     /// [`update`](Self::update), but keeps the previous `θ` if `admissible` rejects the new
-    /// one, e.g. because it would make the predictor unstable. `P` is updated either way,
-    /// because the information in `ψ` is real. Returns whether `θ` changed.
+    /// one, e.g. because it would make the predictor unstable. Returns whether `θ` changed.
+    ///
+    /// On every step whose `α` is positive, `P` is forgotten and updated, also when
+    /// `admissible` rejects the step, because the information in `ψ` is real. A step whose
+    /// `α` is not positive or is NaN changes nothing, neither `θ` nor `P`.
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"

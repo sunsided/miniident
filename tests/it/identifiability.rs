@@ -1,7 +1,9 @@
 //! Properties of the identifiability verdict on arbitrary positive-definite covariances.
 
 use crate::strategies::{N, positive_definite, tolerances};
-use miniident::identifiability::{Identifiability, IdentifiabilityStatus, prior_ratio};
+use miniident::identifiability::{
+    Identifiability, IdentifiabilityStatus, IdentifiabilityTracker, prior_ratio,
+};
 use proptest::prelude::*;
 
 /// Correlation limit the properties use.
@@ -105,5 +107,62 @@ proptest! {
 
         prop_assert!(r.worst_ratio >= worst_single * (1.0 - 1e-9), "{} < {worst_single}", r.worst_ratio);
         prop_assert!(r.variance_ratio[r.least_informed] >= worst_single, "least_informed points at the maximum");
+    }
+}
+
+proptest! {
+    /// On a fixed covariance, repeated tracker calls converge to the Jacobi reference, and
+    /// the verdict is the reference's from the first call on.
+    #[test]
+    fn tracker_converges_to_the_reference(p in positive_definite(), tolerance in tolerances()) {
+        let criteria = criteria(tolerance)?;
+        let reference = criteria.assess_array(&p);
+        let mut tracker = IdentifiabilityTracker::new(criteria, 4);
+        let mut fast = tracker.assess_array(&p);
+        prop_assert_eq!(fast.status, reference.status);
+        for _ in 0..50 {
+            fast = tracker.assess_array(&p);
+            prop_assert_eq!(fast.status, reference.status);
+        }
+
+        let (f, r) = (fast.worst_relative_std_dev, reference.worst_relative_std_dev);
+        prop_assert!(f <= r * (1.0 + 1e-12), "{} above {}", f, r);
+        prop_assert!((r - f) <= 1e-6 * r, "{} vs {}", f, r);
+    }
+}
+
+/// The tracker against the Jacobi reference at every step of a real RLS run: PRBS, rest,
+/// PRBS again, so `P` shrinks, grows and shrinks.
+#[test]
+fn tracker_follows_an_rls_run() {
+    use miniident::prbs::Prbs;
+    use minikalman::rls::EstimatorStorage;
+
+    let mut storage = EstimatorStorage::<2, f64>::new(0.0);
+    let mut rls = storage.build(10.0);
+    rls.set_forgetting_factor(0.98);
+    rls.set_measurement_variance(0.0004);
+    let criteria = Identifiability::new([0.02, 0.05], 0.95);
+    let mut tracker = IdentifiabilityTracker::new(criteria, 2);
+    let mut prbs = Prbs::new(9, 4).unwrap();
+
+    let (mut y, mut u) = (0.0, 0.0);
+    for step in 0..900 {
+        let phi = [y, u];
+        y = 0.9 * y + 0.5 * u;
+        rls.update(&phi, y);
+        u = if (300..600).contains(&step) {
+            1.0
+        } else {
+            prbs.next_around(1.0, 0.5)
+        };
+
+        let (fast, reference) = (tracker.assess_rls(&rls), criteria.assess_rls(&rls));
+        assert_eq!(fast.status, reference.status, "step {step}");
+        let (f, r) = (
+            fast.worst_relative_std_dev,
+            reference.worst_relative_std_dev,
+        );
+        assert!((r - f).abs() <= 1e-3 * r, "step {step}: {f} vs {r}");
     }
 }
