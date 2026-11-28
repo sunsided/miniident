@@ -49,6 +49,10 @@
 //!
 //! [`RecursiveLeastSquares`]: minikalman::rls::RecursiveLeastSquares
 
+mod tracker;
+
+pub use tracker::IdentifiabilityTracker;
+
 use crate::linalg::{abs, cholesky, is_nan, sqrt_clamped, symmetric_eigen, upper_pairs, whiten};
 use minikalman::matrix::{Matrix, MatrixData, MatrixDataType, MatrixMut};
 use minikalman::rls::{Forgetting, RecursiveLeastSquares};
@@ -152,9 +156,7 @@ impl<T: MatrixDataType, const N: usize> Identifiability<T, N> {
         TempK: MatrixMut<N, 1, T>,
         F: Forgetting,
     {
-        let mut p = [[T::zero(); N]; N];
-        rls.covariance(&mut MatrixData::new_mut::<N, N, T>(p.as_flattened_mut()));
-        self.assess_array(&p)
+        self.assess_array(&rls_covariance(rls))
     }
 
     /// Judges an `N` × `N` parameter covariance.
@@ -209,24 +211,31 @@ impl<T: MatrixDataType, const N: usize> Identifiability<T, N> {
     /// Fixed-point types can overflow; see the [`linalg`](crate::linalg) module docs.
     #[must_use]
     pub fn assess_array(&self, p: &[[T; N]; N]) -> IdentifiabilityReport<T, N> {
-        let std_dev = diagonal(p).map(sqrt_clamped);
-        let relative = self.relative(&std_dev);
         let e = symmetric_eigen(&self.scaled(p));
 
-        // The eigenvalues ascend, so the last pair is the worst combination. N = 0 has none.
-        let (worst_relative_std_dev, worst_direction) = match (e.values.last(), e.vectors.last()) {
-            (Some(&value), Some(&vector)) => (sqrt_clamped(value), vector),
-            _ => (T::zero(), [T::zero(); N]),
+        // The eigenvalues ascend: the last pair is the worst combination. N = 0 has none.
+        let worst = e.values.last().copied().zip(e.vectors.last().copied());
+        self.report(p, worst, e.values.first().copied())
+    }
+
+    /// The report for `p`, given the largest eigenpair and the smallest eigenvalue of the
+    /// tolerance-scaled covariance. `O(N²)`.
+    fn report(
+        &self,
+        p: &[[T; N]; N],
+        worst: Option<(T, [T; N])>,
+        min_scaled_eigenvalue: Option<T>,
+    ) -> IdentifiabilityReport<T, N> {
+        let std_dev = diagonal(p).map(sqrt_clamped);
+        let relative = self.relative(&std_dev);
+        let (worst_relative_std_dev, worst_direction) = match worst {
+            Some((value, vector)) => (sqrt_clamped(value), vector),
+            None => (T::zero(), [T::zero(); N]),
         };
         let strongest_correlation = strongest_correlation(p, &std_dev);
 
         IdentifiabilityReport {
-            status: self.verdict(
-                p,
-                e.values.first().copied(),
-                &relative,
-                strongest_correlation,
-            ),
+            status: self.verdict(p, min_scaled_eigenvalue, &relative, strongest_correlation),
             std_dev,
             relative_std_dev: relative,
             least_identified: index_of_max(&relative),
@@ -375,9 +384,25 @@ where
     TempK: MatrixMut<N, 1, T>,
     F: Forgetting,
 {
+    prior_ratio(&rls_covariance(rls), &[p0; N])
+}
+
+/// The covariance `P` of a [`RecursiveLeastSquares`] estimator as an array, reconstructed
+/// from its UD factors where needed.
+fn rls_covariance<T, Theta, P, TempF, TempK, F, const N: usize>(
+    rls: &RecursiveLeastSquares<N, T, Theta, P, TempF, TempK, F>,
+) -> [[T; N]; N]
+where
+    T: MatrixDataType,
+    Theta: MatrixMut<N, 1, T>,
+    P: MatrixMut<N, N, T>,
+    TempF: MatrixMut<N, 1, T>,
+    TempK: MatrixMut<N, 1, T>,
+    F: Forgetting,
+{
     let mut p = [[T::zero(); N]; N];
     rls.covariance(&mut MatrixData::new_mut::<N, N, T>(p.as_flattened_mut()));
-    prior_ratio(&p, &[p0; N])
+    p
 }
 
 /// `S⁻¹·P·S⁻¹` for `S = diag(scale)`, every entry of `scale` non-zero.

@@ -61,7 +61,7 @@ covariance. It is not a toolbox for offline black-box identification of recorded
 
 | Module            | Contents |
 | ----------------- | -------- |
-| `identifiability` | `Identifiability::assess_rls`, `assess_block` (augmented EKF/UKF), `assess`: per-parameter σ and σ/tolerance, worst-determined parameter combination, strongest correlated pair, verdict `Identified` / `Correlated` / `Unidentified`; `prior_ratio` / `prior_ratio_rls` (diagonal `P₀`) and `prior_ratio_full` (correlated `P₀`): how much of `P` is still the prior |
+| `identifiability` | `Identifiability::assess_rls`, `assess_block` (augmented EKF/UKF), `assess`: per-parameter σ and σ/tolerance, worst-determined parameter combination, strongest correlated pair, verdict `Identified` / `Correlated` / `Unidentified`; `prior_ratio` / `prior_ratio_rls` (diagonal `P₀`) and `prior_ratio_full` (correlated `P₀`): how much of `P` is still the prior; `IdentifiabilityTracker`: the same verdict at `O(N²)` per call by power iteration on the extreme eigenpairs, warm-started from the previous call |
 | `excitation`      | `ExcitationMonitor` on the regressors (`for_rls` copies the estimator's μ): `Warmup` / `Insufficient` / `IllConditioned` / `Sufficient`, weakest direction, number of deficient directions |
 | `information`     | Exponentially weighted information matrix from regressors or grey-box output sensitivities; log-determinant (D-optimality) |
 | `sensitivity`     | `Sensitivity`: propagates `∂y/∂θ` of a grey-box model `x_{k+1} = f(x, u, θ)`, `y = h(x, u, θ)` from its Jacobians, open loop or, with `correct`, closed loop through a filter's gain (the predictor sensitivity `∂ŷ_{k|k−1}/∂θ`); `jacobian` fills them by central differences |
@@ -132,8 +132,6 @@ which turns `IllConditioned` at rest along the combination the steady state cann
 
 ## Open questions
 
-- **Cost of `assess`.** `O(N³)` Jacobi per call. For larger `N` on small MCUs, tracking
-  only the extreme eigenpair by power iteration on `P` would be `O(N²)`.
 - **Fixed point.** The RLS example plant runs end to end in `I32F32` within `10⁻³` of
   `f64`, with the same verdict at every step and the same prior ratios. In `I16F16`, an RLS covariance of a
   precise sensor drops below the resolution of `2⁻¹⁶` and rounds to zero, which leaves the
