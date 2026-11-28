@@ -63,7 +63,7 @@ input ([#6](https://github.com/sunsided/miniident/issues/6)) are planned, not bu
 
 | Module            | Contents |
 | ----------------- | -------- |
-| `identifiability` | `Identifiability::assess_rls`, `assess_block` (augmented EKF/UKF), `assess`: per-parameter σ and σ/tolerance, worst-determined parameter combination, strongest correlated pair, verdict `Identified` / `Correlated` / `Unidentified`; `prior_ratio` / `prior_ratio_rls`: how much of `P` is still the prior `P₀` |
+| `identifiability` | `Identifiability::assess_rls`, `assess_block` (augmented EKF/UKF), `assess`: per-parameter σ and σ/tolerance, worst-determined parameter combination, strongest correlated pair, verdict `Identified` / `Correlated` / `Unidentified`; `prior_ratio` / `prior_ratio_rls`: how much of `P` is still the prior `P₀`; `IdentifiabilityTracker`: the same verdict at `O(N²)` per call by power iteration on the extreme eigenpairs, warm-started from the previous call |
 | `excitation`      | `ExcitationMonitor` on the regressors (`for_rls` copies the estimator's μ): `Warmup` / `Insufficient` / `IllConditioned` / `Sufficient`, weakest direction, number of deficient directions |
 | `information`     | Exponentially weighted information matrix from regressors or grey-box output sensitivities; log-determinant (D-optimality) |
 | `sensitivity`     | `Sensitivity`: propagates `∂y/∂θ` of a grey-box model `x_{k+1} = f(x, u, θ)`, `y = h(x, u, θ)` from its Jacobians; `jacobian` fills them by central differences |
@@ -132,8 +132,6 @@ which turns `IllConditioned` at rest along the combination the steady state cann
 
 ## Open questions
 
-- **Cost of `assess`.** `O(N³)` Jacobi per call. For larger `N` on small MCUs, tracking
-  only the extreme eigenpair by power iteration on `P` would be `O(N²)`.
 - **Fixed point.** The eigen-decomposition avoids epsilon tests and squared quotients
   so it runs on `I16F16`/`I32F32`, and the verdict test passes in `I16F16`, but it is
   not yet exercised against a fixed-point RLS run.

@@ -76,8 +76,8 @@ pub mod prelude {
         ExcitationMonitor, ExcitationReport, ExcitationStatus, ExcitationThresholds,
     };
     pub use crate::identifiability::{
-        Identifiability, IdentifiabilityReport, IdentifiabilityStatus, PriorReport, prior_ratio,
-        prior_ratio_rls,
+        Identifiability, IdentifiabilityReport, IdentifiabilityStatus, IdentifiabilityTracker,
+        PriorReport, prior_ratio, prior_ratio_rls,
     };
     pub use crate::information::InformationMatrix;
     pub use crate::prbs::Prbs;

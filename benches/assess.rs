@@ -1,10 +1,11 @@
-//! Benchmarks of the `O(N³)` assessment paths and the `O(N²)` per-sample update.
+//! Benchmarks of the `O(N³)` assessment paths, the `O(N²)` tracker and the `O(N²)` per-sample
+//! update.
 //!
 //! `assess` runs at a lower rate than the estimator update, but on a small MCU its cost
 //! decides that rate. The benchmarks cover the parameter counts of typical grey-box models.
 
 use criterion::{BenchmarkId, Criterion};
-use miniident::identifiability::Identifiability;
+use miniident::identifiability::{Identifiability, IdentifiabilityTracker};
 use miniident::information::InformationMatrix;
 use miniident::linalg::symmetric_eigen;
 use std::hint::black_box;
@@ -19,6 +20,9 @@ fn main() {
     bench_assess::<2>(&mut criterion);
     bench_assess::<4>(&mut criterion);
     bench_assess::<8>(&mut criterion);
+    bench_tracker::<2>(&mut criterion);
+    bench_tracker::<4>(&mut criterion);
+    bench_tracker::<8>(&mut criterion);
     bench_update::<4>(&mut criterion);
     bench_update::<8>(&mut criterion);
     criterion.final_summary();
@@ -46,6 +50,18 @@ fn bench_assess<const N: usize>(criterion: &mut Criterion) {
 
     criterion.bench_with_input(BenchmarkId::new("assess_array", N), &p, |b, p| {
         b.iter(|| criteria.assess_array(black_box(p)));
+    });
+}
+
+/// Benchmarks one `O(N²)` tracker call with three power iterations, after the seeding
+/// call.
+fn bench_tracker<const N: usize>(criterion: &mut Criterion) {
+    let p = covariance::<N>();
+    let mut tracker = IdentifiabilityTracker::new(Identifiability::new([0.1; N], 0.95), 3);
+    black_box(tracker.assess_array(&p));
+
+    criterion.bench_with_input(BenchmarkId::new("tracker_assess_array", N), &p, |b, p| {
+        b.iter(|| tracker.assess_array(black_box(p)));
     });
 }
 
