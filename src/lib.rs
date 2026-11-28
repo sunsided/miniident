@@ -82,6 +82,6 @@ pub mod prelude {
     };
     pub use crate::information::InformationMatrix;
     pub use crate::prbs::Prbs;
-    pub use crate::recursive::RecursiveIv;
+    pub use crate::recursive::{RecursiveIv, Rpem};
     pub use crate::sensitivity::{Sensitivity, jacobian};
 }

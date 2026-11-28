@@ -8,7 +8,13 @@
 //! - [`RecursiveIv`]: recursive instrumental variables. It replaces `φ` by an instrument `ζ`
 //!   in the gain, a vector that correlates with `φ` but not with the noise, such as delayed
 //!   inputs. The estimate is then consistent for any noise colour.
+//! - [`Rpem`]: the recursive prediction-error method. It fits any predictor whose
+//!   sensitivity `ψ = ∂ŷ/∂θ` the caller propagates, e.g. with
+//!   [`Sensitivity`](crate::sensitivity::Sensitivity), so it also covers output-error and
+//!   grey-box models, where no linear regressor exists.
 
 mod iv;
+mod rpem;
 
 pub use iv::RecursiveIv;
+pub use rpem::Rpem;
