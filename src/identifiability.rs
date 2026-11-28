@@ -28,6 +28,25 @@
 //! parameter within it, and check with [`prior_ratio`] (or [`prior_ratio_rls`]) how much of
 //! `P` is still the prior: a ratio near `1` means the data has not informed that parameter.
 //!
+//! ## Fixed point
+//!
+//! The verdict is only as good as the resolution of `P`. A fixed-point type rounds every
+//! entry to a multiple of its resolution, `2⁻¹⁶ ≈ 1.5·10⁻⁵` for `I16F16`. An RLS
+//! covariance converges to about `r/(n·φ²)`, so a precise sensor can drive `P` to a few
+//! LSB. Then `P` rounds to zero, forgetting cannot grow it back, and the verdict stays
+//! [`Identified`](IdentifiabilityStatus::Identified) even after the input stops exciting. Keep
+//! the smallest expected variance, the squared tolerance, well above the resolution:
+//!
+//! - `I32F32` (`2⁻³² ≈ 2.3·10⁻¹⁰`) runs the RLS example plant within `10⁻³` of `f64`, with
+//!   the same verdict at every one of 600 steps through excitation and rest, at a
+//!   measurement variance of `0.0025` and of `0.25`.
+//! - `I16F16` loses `P` at that variance. At a variance of `0.25`, with ten times wider
+//!   tolerances, `P` stays resolvable, but the 16 fractional bits of the RLS update move `θ̂`
+//!   by up to `0.15`, and a verdict near the correlation limit can flip. Use `I16F16` to
+//!   judge covariances that come from elsewhere, and `I32F32` for an RLS estimator.
+//!
+//! `tests/it/fixed_point.rs` pins these figures.
+//!
 //! [`RecursiveLeastSquares`]: minikalman::rls::RecursiveLeastSquares
 
 use crate::linalg::{abs, cholesky, is_nan, sqrt_clamped, symmetric_eigen, upper_pairs, whiten};

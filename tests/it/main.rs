@@ -5,6 +5,8 @@
 //! with a real estimator instead.
 
 mod design;
+#[cfg(feature = "fixed")]
+mod fixed_point;
 mod forgetting;
 mod identifiability;
 mod linalg;
