@@ -65,6 +65,8 @@ struct Outcome {
     excited_prior_ratio: f64,
     /// The verdict after the rest.
     rested: IdentifiabilityStatus,
+    /// The verdict after every step.
+    verdicts: Vec<IdentifiabilityStatus>,
 }
 
 /// Seeded noise in `[−√3, √3)` with unit variance (xorshift64*, uniform).
@@ -95,11 +97,13 @@ fn run<T: MatrixDataType>(scale: Scale, to_f64: impl Fn(T) -> f64) -> Outcome {
     let mut noise = Noise(7);
     let (mut y, mut u) = (0.0, 1.0);
     let mut excited: Option<(IdentifiabilityReport<T, 2>, PriorReport<T, 2>, [f64; 2])> = None;
+    let mut verdicts = Vec::with_capacity(STEPS);
 
     for step in 1..=STEPS {
         let phi = [y, u];
         y = A * y + B * u + scale.sigma * noise.sample();
         rls.update(&phi.map(t), t(y));
+        verdicts.push(identifiability.assess_rls(&rls).status);
 
         u = if step <= EXCITATION {
             prbs.next_around(1.0, 0.5)
@@ -123,6 +127,7 @@ fn run<T: MatrixDataType>(scale: Scale, to_f64: impl Fn(T) -> f64) -> Outcome {
         excited_worst: to_f64(report.worst_relative_std_dev),
         excited_prior_ratio: to_f64(prior.worst_ratio),
         rested: identifiability.assess_rls(&rls).status,
+        verdicts,
     }
 }
 
@@ -135,6 +140,9 @@ fn assert_matches(fixed: &Outcome, reference: &Outcome, tolerance: f64) {
         "{fixed:?} vs {reference:?}"
     );
     assert_eq!(fixed.rested, reference.rested, "{fixed:?} vs {reference:?}");
+    for (step, (f, r)) in fixed.verdicts.iter().zip(&reference.verdicts).enumerate() {
+        assert_eq!(f, r, "verdict at step {step}");
+    }
     for (f, r) in fixed.excited_theta.iter().zip(&reference.excited_theta) {
         assert!((f - r).abs() < 0.01, "θ: {fixed:?} vs {reference:?}");
     }

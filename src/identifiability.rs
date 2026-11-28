@@ -38,7 +38,8 @@
 //! the smallest expected variance, the squared tolerance, well above the resolution:
 //!
 //! - `I32F32` (`2⁻³² ≈ 2.3·10⁻¹⁰`) runs the RLS example plant within `10⁻³` of `f64`, with
-//!   the same verdicts, at a measurement variance of `0.0025`.
+//!   the same verdict at every one of 600 steps through excitation and rest, at a
+//!   measurement variance of `0.0025` and of `0.25`.
 //! - `I16F16` loses `P` at that variance. At a variance of `0.25`, with ten times wider
 //!   tolerances, `P` stays resolvable, but the 16 fractional bits of the RLS update move `θ̂`
 //!   by up to `0.15`, and a verdict near the correlation limit can flip. Use `I16F16` to
