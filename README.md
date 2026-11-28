@@ -134,9 +134,11 @@ which turns `IllConditioned` at rest along the combination the steady state cann
 
 - **Cost of `assess`.** `O(N³)` Jacobi per call. For larger `N` on small MCUs, tracking
   only the extreme eigenpair by power iteration on `P` would be `O(N²)`.
-- **Fixed point.** The eigen-decomposition avoids epsilon tests and squared quotients
-  so it runs on `I16F16`/`I32F32`, and the verdict test passes in `I16F16`, but it is
-  not yet exercised against a fixed-point RLS run.
+- **Fixed point.** The RLS example plant runs end to end in `I32F32` within `10⁻³` of
+  `f64`, with the same verdicts and prior ratios. In `I16F16`, an RLS covariance of a
+  precise sensor drops below the resolution of `2⁻¹⁶` and rounds to zero, which leaves the
+  verdict at `Identified` for good; at a coarser scale it stays usable but imprecise. See
+  the "Fixed point" section of the `identifiability` docs for the ranges.
 
 ## License
 
