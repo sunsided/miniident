@@ -9,8 +9,13 @@
 //! The run has three phases: PRBS around the operating point, rest at the operating point,
 //! PRBS again. At rest, the sensitivities settle to a constant vector: only one parameter
 //! combination is observed, forgetting erodes the information in the other two at the rate
-//! `μ`, and the monitor turns `IllConditioned` within ~150 steps. The weakest direction it
-//! reports is the combination the steady state cannot see.
+//! `μ`, and the monitor turns `IllConditioned` within ~150 steps, then `Insufficient` near
+//! the end of the rest. The weakest direction it reports is the combination the steady state
+//! cannot see.
+//!
+//! Each sensitivity sample carries the weight `1/σ²`, so the excitation thresholds are
+//! scaled by the same weight with [`ExcitationThresholds::weighted`]; otherwise the absolute
+//! threshold on the smallest eigenvalue would be 2500 times too low.
 //!
 //! Run with `cargo run --example greybox-sensitivity`.
 
@@ -49,7 +54,8 @@ fn f(v: [f64; 1], u: f64, theta: &[f64; 3]) -> [f64; 1] {
 fn main() {
     let theta = [A, B, C];
     let mut sensitivity = Sensitivity::<f64, 1, 3>::new();
-    let mut excitation = ExcitationMonitor::new(FORGETTING, ExcitationThresholds::default());
+    let thresholds = ExcitationThresholds::default().weighted(1.0 / (NOISE_SIGMA * NOISE_SIGMA));
+    let mut excitation = ExcitationMonitor::new(FORGETTING, thresholds);
     let mut prbs = Prbs::new(9, 4).expect("order 9 and hold 4 are valid");
     let inv_noise_variance = [1.0 / (NOISE_SIGMA * NOISE_SIGMA)];
 
