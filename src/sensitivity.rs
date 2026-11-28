@@ -28,12 +28,40 @@
 //! Where no analytic Jacobian is at hand, [`jacobian`] fills each block by central differences
 //! of `f` or `h` over `x` or `θ`.
 //!
+//! ## Closed loop
+//!
+//! Without [`correct`](Sensitivity::correct), this is the **open-loop** (output-error)
+//! sensitivity of the simulated model: it ignores the corrections a filter applies to `x`.
+//! When the trajectory comes from a filter, `x̂_{k|k} = x̂_{k|k−1} + K·(y_k − ŷ_k)`, and the
+//! quantity of interest is the **predictor sensitivity** `ψ_k = ∂ŷ_{k|k−1}/∂θ`, the negative
+//! sensitivity of the innovation. It is what a recursive prediction-error method needs. With
+//! the gain `K` treated as constant in `θ`, the correction passes through the sensitivity as
+//!
+//! ```text
+//! ψ_k = H_x·S_k + H_θ        S_k⁺ = S_k − K·ψ_k = (I − K·H_x)·S_k − K·H_θ
+//! S_{k+1} = F_x·S_k⁺ + F_θ
+//! ```
+//!
+//! so a step becomes `output`, then `correct`, then `step`:
+//!
+//! 1. `let psi = sensitivity.output(&h_x, &h_theta);` at `(x̂_{k|k−1}, u_k)`,
+//! 2. `sensitivity.correct(&gain, &psi);` with the gain of this correction,
+//! 3. `sensitivity.step(&f_x, &f_theta);` at `(x̂_{k|k}, u_k)`.
+//!
+//! A constant `K` in `θ` is the usual approximation. It is exact for a fixed-gain filter and
+//! close for a steady-state Kalman filter. The full derivative also needs `∂K/∂θ`, which
+//! propagates through the Riccati recursion at `O(S³·N)` per step; this crate does not do
+//! that. A filter with `θ` in its augmented state already tracks the coupling in its
+//! covariance: judge that covariance with
+//! [`Identifiability::assess_block`](crate::identifiability::Identifiability::assess_block)
+//! instead.
+//!
 //! ## Limits
 //!
-//! - This is the **open-loop** (output-error) sensitivity of the simulated model: it ignores
-//!   the corrections a filter applies to `x`. It measures what the input can reveal about
-//!   `θ` through the model, not what a particular filter has learned; for that, judge the
-//!   filter's covariance with [`Identifiability`](crate::identifiability::Identifiability).
+//! - Without [`correct`](Sensitivity::correct), the sensitivity measures what the input can
+//!   reveal about `θ` through the model, not what a particular filter has learned; for that,
+//!   judge the filter's covariance with
+//!   [`Identifiability`](crate::identifiability::Identifiability).
 //! - For a stable `F_x`, `S_k` converges to a bounded limit (e.g. `∂x/∂θ → 1/(1 − a)` for
 //!   `x_{k+1} = a·x_k + θ`). For an unstable `F_x` it grows without bound, which means the
 //!   simulated plant itself diverges: floats go to `±∞` or NaN, and fixed-point types overflow.
@@ -84,6 +112,16 @@ impl<T: MatrixDataType, const S: usize, const N: usize> Sensitivity<T, S, N> {
         affine(h_x, &self.s, h_theta)
     }
 
+    /// Applies a filter correction with the gain `K` (`S` × `M`) to the state sensitivity:
+    /// `S ← S − K·ψ`, with the predictor sensitivity `ψ` that [`output`](Self::output) just
+    /// returned for the same sample. Call between [`output`](Self::output) and
+    /// [`step`](Self::step). Treats `K` as constant in `θ`; see the
+    /// [module documentation](self#closed-loop). `O(S·M·N)`.
+    pub fn correct<const M: usize>(&mut self, gain: &[[T; M]; S], psi: &[[T; N]; M]) {
+        let correction = affine(gain, psi, &[[T::zero(); N]; S]);
+        subtract_assign(&mut self.s, &correction);
+    }
+
     /// Advances to `S_{k+1} = F_x·S_k + F_θ`, with the Jacobians of `f` at `(x_k, u_k, θ)`.
     /// `O(S²·N)`.
     pub fn step(&mut self, f_x: &[[T; S]; S], f_theta: &[[T; N]; S]) {
@@ -110,6 +148,22 @@ fn affine<T: MatrixDataType, const R: usize, const S: usize, const N: usize>(
         }
     }
     out
+}
+
+/// `a ← a − b`, element-wise.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
+)]
+fn subtract_assign<T: MatrixDataType, const S: usize, const N: usize>(
+    a: &mut [[T; N]; S],
+    b: &[[T; N]; S],
+) {
+    for (a_row, b_row) in a.iter_mut().zip(b) {
+        for (x, &y) in a_row.iter_mut().zip(b_row) {
+            *x -= y;
+        }
+    }
 }
 
 /// The Jacobian `∂g/∂v` at `at` by central differences, `(g(v + δⱼ·eⱼ) − g(v − δⱼ·eⱼ)) / 2δⱼ`;
@@ -215,6 +269,63 @@ mod tests {
             assert!((s[0][1] - fd[1]).abs() < 1e-6, "k={k}: {s:?} vs {fd:?}");
             sens.step(&[[a]], &[[state, input(k)]]);
             state = a * state + b * input(k);
+        }
+    }
+
+    /// A fixed-gain predictor of `x_{k+1} = a·x_k + b·u_k`, `y = x`: the predictions
+    /// `ŷ_{k|k−1}` for the measurements `ys`.
+    fn predictions(
+        a: f64,
+        b: f64,
+        gain: f64,
+        ys: &[f64; 30],
+        input: impl Fn(usize) -> f64,
+    ) -> [f64; 30] {
+        let mut x = 0.0;
+        let mut out = [0.0; 30];
+        for (k, (prediction, &y)) in out.iter_mut().zip(ys).enumerate() {
+            *prediction = x;
+            let corrected = x + gain * (y - x);
+            x = a * corrected + b * input(k);
+        }
+        out
+    }
+
+    /// The corrected recursion equals the difference quotient of a fixed-gain predictor.
+    #[test]
+    fn closed_loop_matches_resimulation() {
+        let (a, b, gain) = (0.8, 0.5, 0.4);
+        let input = |k: usize| if (k / 3) % 2 == 0 { 1.0 } else { -1.0 };
+        let mut phase = 0.0_f64;
+        let ys: [f64; 30] = core::array::from_fn(|k| {
+            phase += 0.7;
+            0.3 * phase.sin() + input(k)
+        });
+        let step = 1e-6;
+        let (ap, am) = (
+            predictions(a + step, b, gain, &ys, input),
+            predictions(a - step, b, gain, &ys, input),
+        );
+        let (bp, bm) = (
+            predictions(a, b + step, gain, &ys, input),
+            predictions(a, b - step, gain, &ys, input),
+        );
+
+        let mut sens = Sensitivity::<f64, 1, 2>::new();
+        let mut x = 0.0;
+        for k in 0..30 {
+            let psi = sens.output(&[[1.0]], &[[0.0, 0.0]]);
+            let fd = [
+                (ap[k] - am[k]) / (2.0 * step),
+                (bp[k] - bm[k]) / (2.0 * step),
+            ];
+            assert!((psi[0][0] - fd[0]).abs() < 1e-6, "k={k}: {psi:?} vs {fd:?}");
+            assert!((psi[0][1] - fd[1]).abs() < 1e-6, "k={k}: {psi:?} vs {fd:?}");
+
+            sens.correct(&[[gain]], &psi);
+            let corrected = x + gain * (ys[k] - x);
+            sens.step(&[[a]], &[[corrected, input(k)]]);
+            x = a * corrected + b * input(k);
         }
     }
 }

@@ -28,9 +28,32 @@
 //! parameter within it, and check with [`prior_ratio`] (or [`prior_ratio_rls`]) how much of
 //! `P` is still the prior: a ratio near `1` means the data has not informed that parameter.
 //!
+//! ## Fixed point
+//!
+//! The verdict is only as good as the resolution of `P`. A fixed-point type rounds every
+//! entry to a multiple of its resolution, `2⁻¹⁶ ≈ 1.5·10⁻⁵` for `I16F16`. An RLS
+//! covariance converges to about `r/(n·φ²)`, so a precise sensor can drive `P` to a few
+//! LSB. Then `P` rounds to zero, forgetting cannot grow it back, and the verdict stays
+//! [`Identified`](IdentifiabilityStatus::Identified) even after the input stops exciting. Keep
+//! the smallest expected variance, the squared tolerance, well above the resolution:
+//!
+//! - `I32F32` (`2⁻³² ≈ 2.3·10⁻¹⁰`) runs the RLS example plant within `10⁻³` of `f64`, with
+//!   the same verdict at every one of 600 steps through excitation and rest, at a
+//!   measurement variance of `0.0025` and of `0.25`.
+//! - `I16F16` loses `P` at that variance. At a variance of `0.25`, with ten times wider
+//!   tolerances, `P` stays resolvable, but the 16 fractional bits of the RLS update move `θ̂`
+//!   by up to `0.15`, and a verdict near the correlation limit can flip. Use `I16F16` to
+//!   judge covariances that come from elsewhere, and `I32F32` for an RLS estimator.
+//!
+//! `tests/it/fixed_point.rs` pins these figures.
+//!
 //! [`RecursiveLeastSquares`]: minikalman::rls::RecursiveLeastSquares
 
-use crate::linalg::{abs, is_nan, sqrt_clamped, symmetric_eigen, upper_pairs};
+mod tracker;
+
+pub use tracker::IdentifiabilityTracker;
+
+use crate::linalg::{abs, cholesky, is_nan, sqrt_clamped, symmetric_eigen, upper_pairs, whiten};
 use minikalman::matrix::{Matrix, MatrixData, MatrixDataType, MatrixMut};
 use minikalman::rls::{Forgetting, RecursiveLeastSquares};
 
@@ -133,9 +156,7 @@ impl<T: MatrixDataType, const N: usize> Identifiability<T, N> {
         TempK: MatrixMut<N, 1, T>,
         F: Forgetting,
     {
-        let mut p = [[T::zero(); N]; N];
-        rls.covariance(&mut MatrixData::new_mut::<N, N, T>(p.as_flattened_mut()));
-        self.assess_array(&p)
+        self.assess_array(&rls_covariance(rls))
     }
 
     /// Judges an `N` × `N` parameter covariance.
@@ -190,24 +211,31 @@ impl<T: MatrixDataType, const N: usize> Identifiability<T, N> {
     /// Fixed-point types can overflow; see the [`linalg`](crate::linalg) module docs.
     #[must_use]
     pub fn assess_array(&self, p: &[[T; N]; N]) -> IdentifiabilityReport<T, N> {
-        let std_dev = diagonal(p).map(sqrt_clamped);
-        let relative = self.relative(&std_dev);
         let e = symmetric_eigen(&self.scaled(p));
 
-        // The eigenvalues ascend, so the last pair is the worst combination. N = 0 has none.
-        let (worst_relative_std_dev, worst_direction) = match (e.values.last(), e.vectors.last()) {
-            (Some(&value), Some(&vector)) => (sqrt_clamped(value), vector),
-            _ => (T::zero(), [T::zero(); N]),
+        // The eigenvalues ascend: the last pair is the worst combination. N = 0 has none.
+        let worst = e.values.last().copied().zip(e.vectors.last().copied());
+        self.report(p, worst, e.values.first().copied())
+    }
+
+    /// The report for `p`, given the largest eigenpair and the smallest eigenvalue of the
+    /// tolerance-scaled covariance. `O(N²)`.
+    fn report(
+        &self,
+        p: &[[T; N]; N],
+        worst: Option<(T, [T; N])>,
+        min_scaled_eigenvalue: Option<T>,
+    ) -> IdentifiabilityReport<T, N> {
+        let std_dev = diagonal(p).map(sqrt_clamped);
+        let relative = self.relative(&std_dev);
+        let (worst_relative_std_dev, worst_direction) = match worst {
+            Some((value, vector)) => (sqrt_clamped(value), vector),
+            None => (T::zero(), [T::zero(); N]),
         };
         let strongest_correlation = strongest_correlation(p, &std_dev);
 
         IdentifiabilityReport {
-            status: self.verdict(
-                p,
-                e.values.first().copied(),
-                &relative,
-                strongest_correlation,
-            ),
+            status: self.verdict(p, min_scaled_eigenvalue, &relative, strongest_correlation),
             std_dev,
             relative_std_dev: relative,
             least_identified: index_of_max(&relative),
@@ -275,16 +303,18 @@ impl<T: MatrixDataType, const N: usize> Identifiability<T, N> {
 /// combination at all; `0.01` means its variance is a hundredth of the prior's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PriorReport<T, const N: usize> {
-    /// `Pᵢᵢ / p0ᵢ`: the variance of each parameter relative to its prior variance.
+    /// `Pᵢᵢ / P₀ᵢᵢ`: the variance of each parameter relative to its prior variance.
     pub variance_ratio: [T; N],
     /// Index of the parameter with the largest [`variance_ratio`](Self::variance_ratio).
     pub least_informed: usize,
-    /// Largest eigenvalue of the prior-scaled covariance `D^{-1/2}·P·D^{-1/2}`,
-    /// `D = diag(p0)`: the variance ratio of the least-informed parameter combination. At
-    /// least the largest of [`variance_ratio`](Self::variance_ratio).
+    /// Largest eigenvalue of the prior-whitened covariance `L⁻¹·P·L⁻ᵀ`, with the Cholesky
+    /// factor `P₀ = L·Lᵀ`: the variance ratio of the least-informed parameter combination,
+    /// the largest `λ` of `P·v = λ·P₀·v`. At least the largest of
+    /// [`variance_ratio`](Self::variance_ratio). For a diagonal prior `D = diag(p0)`, the
+    /// whitened covariance is `D^{-1/2}·P·D^{-1/2}`.
     pub worst_ratio: T,
-    /// That combination: a unit vector in prior-scaled coordinates (sign arbitrary). Entry `i`
-    /// weighs `θᵢ/√p0ᵢ`.
+    /// That combination: a unit vector in prior-whitened coordinates `L⁻¹·θ` (sign
+    /// arbitrary). For a diagonal prior, entry `i` weighs `θᵢ/√p0ᵢ`.
     pub worst_direction: [T; N],
 }
 
@@ -305,14 +335,25 @@ pub fn prior_ratio<T: MatrixDataType, const N: usize>(
     p: &[[T; N]; N],
     prior_variance: &[T; N],
 ) -> Option<PriorReport<T, N>> {
-    if !prior_variance.iter().all(|&v| v > T::zero()) {
-        return None;
-    }
+    prior_ratio_full(p, &diagonal_matrix(prior_variance))
+}
 
-    let prior_std_dev = prior_variance.map(MatrixDataType::square_root);
-    let scaled = scale_symmetric(p, &prior_std_dev);
-    let variance_ratio = diagonal(&scaled);
-    let e = symmetric_eigen(&scaled);
+/// [`prior_ratio`] for a full prior covariance `P₀`, e.g. a correlated prior from an
+/// earlier identification run; `None` if `P₀` is not positive definite. `O(N³)`.
+///
+/// It solves the generalized eigenproblem `P·v = λ·P₀·v` through the Cholesky factor
+/// `P₀ = L·Lᵀ`, as the eigenvalues of `L⁻¹·P·L⁻ᵀ`. Only the lower triangle of `P₀`,
+/// diagonal included, is read, so a matrix with only that triangle filled is enough. A
+/// factor exists only if every diagonal entry of `P₀` is positive, so
+/// [`variance_ratio`](PriorReport::variance_ratio) never divides by zero or NaN.
+#[must_use]
+pub fn prior_ratio_full<T: MatrixDataType, const N: usize>(
+    p: &[[T; N]; N],
+    prior: &[[T; N]; N],
+) -> Option<PriorReport<T, N>> {
+    let l = cholesky(prior)?;
+    let e = symmetric_eigen(&whiten(p, &l));
+    let variance_ratio = diagonal_ratio(p, prior);
 
     // The eigenvalues ascend, so the last pair is the least-informed combination.
     let (worst_ratio, worst_direction) = match (e.values.last(), e.vectors.last()) {
@@ -343,9 +384,25 @@ where
     TempK: MatrixMut<N, 1, T>,
     F: Forgetting,
 {
+    prior_ratio(&rls_covariance(rls), &[p0; N])
+}
+
+/// The covariance `P` of a [`RecursiveLeastSquares`] estimator as an array, reconstructed
+/// from its UD factors where needed.
+fn rls_covariance<T, Theta, P, TempF, TempK, F, const N: usize>(
+    rls: &RecursiveLeastSquares<N, T, Theta, P, TempF, TempK, F>,
+) -> [[T; N]; N]
+where
+    T: MatrixDataType,
+    Theta: MatrixMut<N, 1, T>,
+    P: MatrixMut<N, N, T>,
+    TempF: MatrixMut<N, 1, T>,
+    TempK: MatrixMut<N, 1, T>,
+    F: Forgetting,
+{
     let mut p = [[T::zero(); N]; N];
     rls.covariance(&mut MatrixData::new_mut::<N, N, T>(p.as_flattened_mut()));
-    prior_ratio(&p, &[p0; N])
+    p
 }
 
 /// `S⁻¹·P·S⁻¹` for `S = diag(scale)`, every entry of `scale` non-zero.
@@ -362,6 +419,31 @@ fn scale_symmetric<T: MatrixDataType, const N: usize>(
     scale: &[T; N],
 ) -> [[T; N]; N] {
     core::array::from_fn(|i| core::array::from_fn(|j| p[i][j] / scale[i] / scale[j]))
+}
+
+/// `diag(values)`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "from_fn yields i < N, and values has N entries"
+)]
+fn diagonal_matrix<T: MatrixDataType, const N: usize>(values: &[T; N]) -> [[T; N]; N] {
+    core::array::from_fn(|i| core::array::from_fn(|j| if i == j { values[i] } else { T::zero() }))
+}
+
+/// `Pᵢᵢ / P₀ᵢᵢ` for every `i`; the caller ensures a positive `P₀ᵢᵢ`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "from_fn yields i < N, and both matrices are N × N"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
+)]
+fn diagonal_ratio<T: MatrixDataType, const N: usize>(
+    p: &[[T; N]; N],
+    prior: &[[T; N]; N],
+) -> [T; N] {
+    core::array::from_fn(|i| p[i][i] / prior[i][i])
 }
 
 /// The diagonal `Pᵢᵢ` of a square matrix.
@@ -582,6 +664,80 @@ mod tests {
         let block = id.assess_block(&m, &[2, 3]);
         let direct = id.assess_array(&[[0.04, 0.01], [0.01, 0.09]]);
         assert_eq!(block, direct);
+    }
+
+    /// A correlated prior covariance, positive definite.
+    const CORRELATED_PRIOR: [[f64; 3]; 3] = [[4.0, 1.8, 0.0], [1.8, 1.0, 0.3], [0.0, 0.3, 2.0]];
+
+    #[test]
+    fn full_prior_matches_the_diagonal_one() {
+        let p = [[0.5, 0.1, 0.0], [0.1, 0.2, -0.05], [0.0, -0.05, 1.5]];
+        let diagonal = prior_ratio(&p, &[2.0_f64, 0.5, 3.0]).unwrap();
+        let full = prior_ratio_full(&p, &diagonal_matrix(&[2.0, 0.5, 3.0])).unwrap();
+        assert_eq!(full.variance_ratio, diagonal.variance_ratio);
+        assert!((full.worst_ratio - diagonal.worst_ratio).abs() < 1e-12);
+    }
+
+    #[test]
+    fn full_prior_is_one_without_data() {
+        let r = prior_ratio_full(&CORRELATED_PRIOR, &CORRELATED_PRIOR).unwrap();
+        assert!((r.worst_ratio - 1.0).abs() < 1e-12, "{r:?}");
+        assert!(r.variance_ratio.iter().all(|v| (v - 1.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn full_prior_sees_the_learned_combination() {
+        // Data along the prior's strongly correlated pair: P⁻¹ = P₀⁻¹ + φ·φᵀ.
+        let phi = [1.0, -2.0, 0.0];
+        let info = add_outer(&invert(&CORRELATED_PRIOR), &phi);
+        let p = invert(&info);
+        let r = prior_ratio_full(&p, &CORRELATED_PRIOR).unwrap();
+        // One direction is informed; the two others stay at the prior.
+        assert!((r.worst_ratio - 1.0).abs() < 1e-9, "{r:?}");
+        let e = symmetric_eigen(&whiten(&p, &cholesky(&CORRELATED_PRIOR).unwrap()));
+        // The informed direction shrinks to 1/(1 + φᵀ·P₀·φ) = 1/1.8.
+        assert!((e.values[0] - 1.0 / 1.8).abs() < 1e-9, "{e:?}");
+        assert!((e.values[1] - 1.0).abs() < 1e-9, "{e:?}");
+    }
+
+    #[test]
+    fn full_prior_reads_the_lower_triangle_only() {
+        let lower_only = [[4.0, 0.0, 0.0], [1.8, 1.0, 0.0], [0.0, 0.3, 2.0]];
+        let p = [[0.5, 0.1, 0.0], [0.1, 0.2, -0.05], [0.0, -0.05, 1.5]];
+        assert_eq!(
+            prior_ratio_full(&p, &lower_only),
+            prior_ratio_full(&p, &CORRELATED_PRIOR)
+        );
+    }
+
+    #[test]
+    fn full_prior_rejects_a_zero_or_nan_diagonal() {
+        let p = [[1.0, 0.0], [0.0, 1.0]];
+        assert!(prior_ratio_full(&p, &[[1.0, 0.0], [0.0, 0.0]]).is_none());
+        assert!(prior_ratio_full(&p, &[[f64::NAN, 0.0], [0.0, 1.0]]).is_none());
+        assert!(prior_ratio_full(&p, &[[1.0, 0.0], [0.0, f64::NAN]]).is_none());
+    }
+
+    #[test]
+    fn full_prior_rejects_an_indefinite_prior() {
+        assert!(prior_ratio_full(&[[1.0, 0.0], [0.0, 1.0]], &[[1.0, 2.0], [2.0, 1.0]]).is_none());
+    }
+
+    /// `m + x·xᵀ`.
+    fn add_outer(m: &[[f64; 3]; 3], x: &[f64; 3]) -> [[f64; 3]; 3] {
+        core::array::from_fn(|i| core::array::from_fn(|j| m[i][j] + x[i] * x[j]))
+    }
+
+    /// The inverse of a 3 × 3 matrix by cofactors.
+    fn invert(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+        // The two other indices of each index, in cyclic order.
+        const OTHERS: [(usize, usize); 3] = [(1, 2), (2, 0), (0, 1)];
+        let c = |i: usize, j: usize| {
+            let ((r0, r1), (c0, c1)) = (OTHERS[i], OTHERS[j]);
+            m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+        };
+        let det: f64 = (0..3).map(|j| m[0][j] * c(0, j)).sum();
+        core::array::from_fn(|i| core::array::from_fn(|j| c(j, i) / det))
     }
 
     #[test]
