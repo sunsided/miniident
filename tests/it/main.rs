@@ -7,5 +7,6 @@ mod forgetting;
 mod identifiability;
 mod linalg;
 mod prbs;
+mod recursive;
 mod sensitivity;
 mod strategies;

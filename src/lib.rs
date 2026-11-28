@@ -61,6 +61,7 @@ pub mod identifiability;
 pub mod information;
 pub mod linalg;
 pub mod prbs;
+pub mod recursive;
 pub mod sensitivity;
 
 pub use minikalman;
@@ -81,5 +82,6 @@ pub mod prelude {
     };
     pub use crate::information::InformationMatrix;
     pub use crate::prbs::Prbs;
+    pub use crate::recursive::RecursiveIv;
     pub use crate::sensitivity::{Sensitivity, jacobian};
 }
