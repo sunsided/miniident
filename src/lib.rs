@@ -56,6 +56,7 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod em;
 pub mod excitation;
 pub mod identifiability;
 pub mod information;
