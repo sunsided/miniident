@@ -231,17 +231,22 @@ mod tests {
         )
     }
 
+    /// Asserts mean `Q` within 6 % of `L` and a rejection rate below 1.5 %, three times the
+    /// nominal 0.5 % of `z = 2.576`; 400 seeds give a binomial spread of about 0.35 %.
+    fn assert_calibrated(mu: f64, steps: usize) {
+        let (mean_q, rate) = calibration(mu, steps);
+        assert!((mean_q - 10.0).abs() < 0.6, "μ = {mu}: mean Q = {mean_q}");
+        assert!(rate < 0.015, "μ = {mu}: rejection rate {rate}");
+    }
+
     #[test]
     fn calibrated_without_forgetting() {
-        let (mean_q, rate) = calibration(1.0, 1000);
-        assert!((mean_q - 10.0).abs() < 1.0, "mean Q = {mean_q}");
-        assert!(rate < 0.02, "rejection rate {rate}");
+        assert_calibrated(1.0, 1000);
     }
 
     #[test]
     fn calibrated_with_forgetting() {
-        let (mean_q, rate) = calibration(0.98, 1000);
-        assert!((mean_q - 10.0).abs() < 1.5, "mean Q = {mean_q}");
-        assert!(rate < 0.03, "rejection rate {rate}");
+        assert_calibrated(0.98, 1000);
+        assert_calibrated(0.995, 3000);
     }
 }

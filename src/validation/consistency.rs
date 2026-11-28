@@ -185,6 +185,16 @@ mod tests {
     }
 
     #[test]
+    fn bounds_bracket_dof() {
+        // n saturates at 199 for μ = 0.99. The mean of n χ²₁ values is χ²ₙ/n, with the 0.5 %
+        // and 99.5 % quantiles 0.7607 and 1.2771 for n = 199 (χ²₁₉₉: 151.37, 254.13).
+        let r = run(0.99, 1, 1.0, 21);
+        assert!((r.effective_samples - 199.0).abs() < 0.01, "{r:?}");
+        assert!((r.lower_bound - 0.7607).abs() < 0.001, "{r:?}");
+        assert!((r.upper_bound - 1.2771).abs() < 0.001, "{r:?}");
+    }
+
+    #[test]
     fn nan_is_overconfident() {
         let mut c = Consistency::new(1.0, 1, ValidationThresholds::default());
         for _ in 0..100 {
