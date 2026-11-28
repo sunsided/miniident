@@ -20,6 +20,12 @@ use minikalman::rls::{Forgetting, RecursiveLeastSquares};
 
 /// Thresholds for the excitation verdict, applied to the normalized information matrix (see
 /// [`InformationMatrix::normalized`]).
+///
+/// [`min_eigenvalue`](Self::min_eigenvalue) is absolute: it is in the units of the
+/// information, which include any weight the updates carry. A weight of `1/σ²`, as
+/// [`ExcitationMonitor::update_sensitivity`] takes it, scales every eigenvalue by `1/σ²`, so
+/// scale the threshold by the same weight with [`weighted`](Self::weighted). The condition
+/// number and the sample count have no units and need no scaling.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExcitationThresholds<T> {
     /// Smallest acceptable eigenvalue, in units of regressor power. With regressors of unit
@@ -30,6 +36,28 @@ pub struct ExcitationThresholds<T> {
     /// Effective samples required before any verdict other than
     /// [`ExcitationStatus::Warmup`].
     pub min_samples: T,
+}
+
+impl<T: MatrixDataType> ExcitationThresholds<T> {
+    /// The thresholds for information that carries the weight `weight`, e.g. `1/σ²` for
+    /// sensitivities passed with `inv_noise_variance = [1/σ²]`: `min_eigenvalue` is
+    /// multiplied by `weight`, the other thresholds stay.
+    ///
+    /// With `weight = 1/σ²` and the default `1e-3`, the weakest direction must receive at
+    /// least 0.1 % of the unit power that a sensitivity of `1` with noise `σ` would give.
+    /// For several outputs with different noise levels, pass the weight of the output that
+    /// should set the scale.
+    #[must_use]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
+    )]
+    pub fn weighted(self, weight: T) -> Self {
+        Self {
+            min_eigenvalue: self.min_eigenvalue * weight,
+            ..self
+        }
+    }
 }
 
 impl<T: MatrixDataType> Default for ExcitationThresholds<T> {
@@ -125,6 +153,9 @@ impl<T: MatrixDataType, const N: usize> ExcitationMonitor<T, N> {
     }
 
     /// Adds one sample from the output sensitivities of a grey-box model. `O(M·N²)`.
+    ///
+    /// The weights `inv_noise_variance` scale the information, so the thresholds need the
+    /// same scale: build them with [`ExcitationThresholds::weighted`].
     pub fn update_sensitivity<const M: usize>(
         &mut self,
         sensitivities: &[[T; N]; M],
@@ -269,6 +300,27 @@ mod tests {
             prev = u;
         }
         assert_eq!(m.assess().status, ExcitationStatus::IllConditioned);
+    }
+
+    #[test]
+    fn weighted_thresholds_follow_weighted_sensitivities() {
+        // The same data, once with unit weight and once with 1/σ² = 2500.
+        let weight = 2500.0;
+        let base = ExcitationThresholds::default();
+        let mut plain = ExcitationMonitor::<f64, 2>::new(0.98, base);
+        let mut scaled = ExcitationMonitor::<f64, 2>::new(0.98, base.weighted(weight));
+        for k in 0..400 {
+            let s = if k < 100 { [[1.0, -1.0]] } else { [[1.0, 1.0]] };
+            let s = if k % 2 == 0 { s } else { [[1.0, 0.0]] };
+            plain.update_sensitivity(&s, &[1.0]);
+            scaled.update_sensitivity(&s, &[weight]);
+        }
+
+        let (p, w) = (plain.assess(), scaled.assess());
+        assert_eq!(p.status, w.status);
+        assert_eq!(p.deficient_directions, w.deficient_directions);
+        assert!((w.min_eigenvalue / p.min_eigenvalue - weight).abs() < 1e-6);
+        assert_eq!(base.weighted(weight).max_condition, base.max_condition);
     }
 
     #[test]
