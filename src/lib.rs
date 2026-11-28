@@ -77,7 +77,7 @@ pub mod prelude {
     };
     pub use crate::identifiability::{
         Identifiability, IdentifiabilityReport, IdentifiabilityStatus, PriorReport, prior_ratio,
-        prior_ratio_rls,
+        prior_ratio_full, prior_ratio_rls,
     };
     pub use crate::information::InformationMatrix;
     pub use crate::prbs::Prbs;

@@ -30,7 +30,7 @@
 //!
 //! [`RecursiveLeastSquares`]: minikalman::rls::RecursiveLeastSquares
 
-use crate::linalg::{abs, is_nan, sqrt_clamped, symmetric_eigen, upper_pairs};
+use crate::linalg::{abs, cholesky, is_nan, sqrt_clamped, symmetric_eigen, upper_pairs, whiten};
 use minikalman::matrix::{Matrix, MatrixData, MatrixDataType, MatrixMut};
 use minikalman::rls::{Forgetting, RecursiveLeastSquares};
 
@@ -275,16 +275,18 @@ impl<T: MatrixDataType, const N: usize> Identifiability<T, N> {
 /// combination at all; `0.01` means its variance is a hundredth of the prior's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PriorReport<T, const N: usize> {
-    /// `Pᵢᵢ / p0ᵢ`: the variance of each parameter relative to its prior variance.
+    /// `Pᵢᵢ / P₀ᵢᵢ`: the variance of each parameter relative to its prior variance.
     pub variance_ratio: [T; N],
     /// Index of the parameter with the largest [`variance_ratio`](Self::variance_ratio).
     pub least_informed: usize,
-    /// Largest eigenvalue of the prior-scaled covariance `D^{-1/2}·P·D^{-1/2}`,
-    /// `D = diag(p0)`: the variance ratio of the least-informed parameter combination. At
-    /// least the largest of [`variance_ratio`](Self::variance_ratio).
+    /// Largest eigenvalue of the prior-whitened covariance `L⁻¹·P·L⁻ᵀ`, with the Cholesky
+    /// factor `P₀ = L·Lᵀ`: the variance ratio of the least-informed parameter combination,
+    /// the largest `λ` of `P·v = λ·P₀·v`. At least the largest of
+    /// [`variance_ratio`](Self::variance_ratio). For a diagonal prior `D = diag(p0)`, the
+    /// whitened covariance is `D^{-1/2}·P·D^{-1/2}`.
     pub worst_ratio: T,
-    /// That combination: a unit vector in prior-scaled coordinates (sign arbitrary). Entry `i`
-    /// weighs `θᵢ/√p0ᵢ`.
+    /// That combination: a unit vector in prior-whitened coordinates `L⁻¹·θ` (sign
+    /// arbitrary). For a diagonal prior, entry `i` weighs `θᵢ/√p0ᵢ`.
     pub worst_direction: [T; N],
 }
 
@@ -305,14 +307,22 @@ pub fn prior_ratio<T: MatrixDataType, const N: usize>(
     p: &[[T; N]; N],
     prior_variance: &[T; N],
 ) -> Option<PriorReport<T, N>> {
-    if !prior_variance.iter().all(|&v| v > T::zero()) {
-        return None;
-    }
+    prior_ratio_full(p, &diagonal_matrix(prior_variance))
+}
 
-    let prior_std_dev = prior_variance.map(MatrixDataType::square_root);
-    let scaled = scale_symmetric(p, &prior_std_dev);
-    let variance_ratio = diagonal(&scaled);
-    let e = symmetric_eigen(&scaled);
+/// [`prior_ratio`] for a full prior covariance `P₀`, e.g. a correlated prior from an
+/// earlier identification run; `None` if `P₀` is not positive definite. `O(N³)`.
+///
+/// It solves the generalized eigenproblem `P·v = λ·P₀·v` through the Cholesky factor
+/// `P₀ = L·Lᵀ`, as the eigenvalues of `L⁻¹·P·L⁻ᵀ`. Only the lower triangle of `P₀` is read.
+#[must_use]
+pub fn prior_ratio_full<T: MatrixDataType, const N: usize>(
+    p: &[[T; N]; N],
+    prior: &[[T; N]; N],
+) -> Option<PriorReport<T, N>> {
+    let l = cholesky(prior)?;
+    let e = symmetric_eigen(&whiten(p, &l));
+    let variance_ratio = diagonal_ratio(p, prior);
 
     // The eigenvalues ascend, so the last pair is the least-informed combination.
     let (worst_ratio, worst_direction) = match (e.values.last(), e.vectors.last()) {
@@ -362,6 +372,31 @@ fn scale_symmetric<T: MatrixDataType, const N: usize>(
     scale: &[T; N],
 ) -> [[T; N]; N] {
     core::array::from_fn(|i| core::array::from_fn(|j| p[i][j] / scale[i] / scale[j]))
+}
+
+/// `diag(values)`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "from_fn yields i < N, and values has N entries"
+)]
+fn diagonal_matrix<T: MatrixDataType, const N: usize>(values: &[T; N]) -> [[T; N]; N] {
+    core::array::from_fn(|i| core::array::from_fn(|j| if i == j { values[i] } else { T::zero() }))
+}
+
+/// `Pᵢᵢ / P₀ᵢᵢ` for every `i`; the caller ensures a positive `P₀ᵢᵢ`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "from_fn yields i < N, and both matrices are N × N"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see linalg docs)"
+)]
+fn diagonal_ratio<T: MatrixDataType, const N: usize>(
+    p: &[[T; N]; N],
+    prior: &[[T; N]; N],
+) -> [T; N] {
+    core::array::from_fn(|i| p[i][i] / prior[i][i])
 }
 
 /// The diagonal `Pᵢᵢ` of a square matrix.
@@ -582,6 +617,62 @@ mod tests {
         let block = id.assess_block(&m, &[2, 3]);
         let direct = id.assess_array(&[[0.04, 0.01], [0.01, 0.09]]);
         assert_eq!(block, direct);
+    }
+
+    /// A correlated prior covariance, positive definite.
+    const CORRELATED_PRIOR: [[f64; 3]; 3] = [[4.0, 1.8, 0.0], [1.8, 1.0, 0.3], [0.0, 0.3, 2.0]];
+
+    #[test]
+    fn full_prior_matches_the_diagonal_one() {
+        let p = [[0.5, 0.1, 0.0], [0.1, 0.2, -0.05], [0.0, -0.05, 1.5]];
+        let diagonal = prior_ratio(&p, &[2.0_f64, 0.5, 3.0]).unwrap();
+        let full = prior_ratio_full(&p, &diagonal_matrix(&[2.0, 0.5, 3.0])).unwrap();
+        assert_eq!(full.variance_ratio, diagonal.variance_ratio);
+        assert!((full.worst_ratio - diagonal.worst_ratio).abs() < 1e-12);
+    }
+
+    #[test]
+    fn full_prior_is_one_without_data() {
+        let r = prior_ratio_full(&CORRELATED_PRIOR, &CORRELATED_PRIOR).unwrap();
+        assert!((r.worst_ratio - 1.0).abs() < 1e-12, "{r:?}");
+        assert!(r.variance_ratio.iter().all(|v| (v - 1.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn full_prior_sees_the_learned_combination() {
+        // Data along the prior's strongly correlated pair: P⁻¹ = P₀⁻¹ + φ·φᵀ.
+        let phi = [1.0, -2.0, 0.0];
+        let info = add_outer(&invert(&CORRELATED_PRIOR), &phi);
+        let p = invert(&info);
+        let r = prior_ratio_full(&p, &CORRELATED_PRIOR).unwrap();
+        // One direction is informed; the two others stay at the prior.
+        assert!((r.worst_ratio - 1.0).abs() < 1e-9, "{r:?}");
+        let e = symmetric_eigen(&whiten(&p, &cholesky(&CORRELATED_PRIOR).unwrap()));
+        // The informed direction shrinks to 1/(1 + φᵀ·P₀·φ) = 1/1.8.
+        assert!((e.values[0] - 1.0 / 1.8).abs() < 1e-9, "{e:?}");
+        assert!((e.values[1] - 1.0).abs() < 1e-9, "{e:?}");
+    }
+
+    #[test]
+    fn full_prior_rejects_an_indefinite_prior() {
+        assert!(prior_ratio_full(&[[1.0, 0.0], [0.0, 1.0]], &[[1.0, 2.0], [2.0, 1.0]]).is_none());
+    }
+
+    /// `m + x·xᵀ`.
+    fn add_outer(m: &[[f64; 3]; 3], x: &[f64; 3]) -> [[f64; 3]; 3] {
+        core::array::from_fn(|i| core::array::from_fn(|j| m[i][j] + x[i] * x[j]))
+    }
+
+    /// The inverse of a 3 × 3 matrix by cofactors.
+    fn invert(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+        // The two other indices of each index, in cyclic order.
+        const OTHERS: [(usize, usize); 3] = [(1, 2), (2, 0), (0, 1)];
+        let c = |i: usize, j: usize| {
+            let ((r0, r1), (c0, c1)) = (OTHERS[i], OTHERS[j]);
+            m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+        };
+        let det: f64 = (0..3).map(|j| m[0][j] * c(0, j)).sum();
+        core::array::from_fn(|i| core::array::from_fn(|j| c(j, i) / det))
     }
 
     #[test]
