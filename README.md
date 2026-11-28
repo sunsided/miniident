@@ -67,7 +67,7 @@ input ([#6](https://github.com/sunsided/miniident/issues/6)) are planned, not bu
 | `excitation`      | `ExcitationMonitor` on the regressors (`for_rls` copies the estimator's μ): `Warmup` / `Insufficient` / `IllConditioned` / `Sufficient`, weakest direction, number of deficient directions |
 | `information`     | Exponentially weighted information matrix from regressors or grey-box output sensitivities; log-determinant (D-optimality) |
 | `sensitivity`     | `Sensitivity`: propagates `∂y/∂θ` of a grey-box model `x_{k+1} = f(x, u, θ)`, `y = h(x, u, θ)` from its Jacobians; `jacobian` fills them by central differences |
-| `recursive`       | Estimators for where RLS is biased: `RecursiveIv` (recursive instrumental variables, consistent under coloured noise), `Rpem` (recursive prediction-error method for any predictor whose `∂ŷ/∂θ` is propagated, e.g. output-error and grey-box models, with a stability projection) |
+| `recursive`       | Estimators for where RLS is biased: `RecursiveIv` (recursive instrumental variables, consistent under coloured noise), `Rpem` (recursive prediction-error method for any predictor whose `∂ŷ/∂θ` is propagated, e.g. output-error and grey-box models, with a stability projection), `Past` (recursive subspace tracking; `observability_pair` reads a black-box `(A, C)` from stacked outputs) |
 | `prbs`            | Maximal-length PRBS, orders 2–32, bit hold for band limiting, dithering around an operating point |
 | `linalg`          | Jacobi symmetric eigen-decomposition (minikalman has Cholesky, but no eigen) and Cholesky log-determinant |
 
