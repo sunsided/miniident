@@ -16,7 +16,9 @@
 //!   For grey-box models, [`sensitivity`] propagates `∂y/∂θ` from the model's Jacobians, so
 //!   the same check works without a linear regressor.
 //! - **What fixes it?** [`prbs`] generates maximal-length binary excitation, held for as many
-//!   samples as the plant's bandwidth needs.
+//!   samples as the plant's bandwidth needs. [`design`] picks, among candidate inputs, the
+//!   one that adds the most information (D- or E-optimal, or along the worst direction),
+//!   within amplitude and rate limits.
 //! - **Is the model right?** [`validation`] checks the estimator's innovations: are they
 //!   white, are they free of input correlation, and does the NIS match its `χ²` bounds? An
 //!   identified estimate of a wrong model fails these tests.
@@ -30,6 +32,8 @@
 //!   sensitivity -- "∂y/∂θ" --> excitation
 //!   rls -- "covariance P" --> identifiability["identifiability: is θ trusted?"]
 //!   identifiability -- "Unidentified: excite again" --> prbs
+//!   identifiability -- "worst_direction" --> design["design: which input informs most?"]
+//!   design --> plant
 //!   rls -- "innovations, NIS" --> validation["validation: is the model right?"]
 //! ```
 //!
@@ -60,6 +64,7 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod design;
 pub mod excitation;
 pub mod identifiability;
 pub mod information;
@@ -77,6 +82,7 @@ mod readme_doctests {}
 
 /// The commonly used types.
 pub mod prelude {
+    pub use crate::design::{Along, Criterion, DOptimal, EOptimal, InputLimits, best};
     pub use crate::excitation::{
         ExcitationMonitor, ExcitationReport, ExcitationStatus, ExcitationThresholds,
     };

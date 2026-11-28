@@ -4,6 +4,7 @@
 //! high case count through `task test:prop`. `validation` runs seeded end-to-end scenarios
 //! with a real estimator instead.
 
+mod design;
 mod forgetting;
 mod identifiability;
 mod linalg;

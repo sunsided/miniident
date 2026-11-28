@@ -38,8 +38,7 @@ parameters the data cannot pin down, and gives you input that fixes it:
 It does not estimate parameters itself; that is
 [minikalman](https://github.com/sunsided/minikalman-rs)'s job, and miniident reads its
 covariance. It is not a toolbox for offline black-box identification of recorded data
-(ARX, subspace methods, model discovery) either. Choosing the most informative input
-([#6](https://github.com/sunsided/miniident/issues/6)) is planned, not built yet.
+(ARX, subspace methods, model discovery) either.
 
 ## Design
 
@@ -66,6 +65,7 @@ covariance. It is not a toolbox for offline black-box identification of recorded
 | `excitation`      | `ExcitationMonitor` on the regressors (`for_rls` copies the estimator's μ): `Warmup` / `Insufficient` / `IllConditioned` / `Sufficient`, weakest direction, number of deficient directions |
 | `information`     | Exponentially weighted information matrix from regressors or grey-box output sensitivities; log-determinant (D-optimality) |
 | `sensitivity`     | `Sensitivity`: propagates `∂y/∂θ` of a grey-box model `x_{k+1} = f(x, u, θ)`, `y = h(x, u, θ)` from its Jacobians; `jacobian` fills them by central differences |
+| `design`          | Excitation design: score candidate inputs by the information they add (`DOptimal`, `EOptimal`, `Along` a direction such as `worst_direction`), predicted from regressors (`regressor_increment`) or grey-box sensitivities (`sensitivity_increment`); `InputLimits` for amplitude and rate; `best` picks |
 | `validation`      | Model validation on the innovations: `Whiteness` (Box–Pierce over `L` lags), `CrossCorrelation` (input vs. innovation per lag, with the offending lag), `Consistency` (windowed NIS/NEES against `χ²` bounds: `Overconfident` / `Underconfident`); `normalized_innovation` for RLS |
 | `prbs`            | Maximal-length PRBS, orders 2–32, bit hold for band limiting, dithering around an operating point |
 | `linalg`          | Jacobi symmetric eigen-decomposition (minikalman has Cholesky, but no eigen) and Cholesky log-determinant |
