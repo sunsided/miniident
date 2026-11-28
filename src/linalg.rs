@@ -239,15 +239,34 @@ fn sorted_eigen<T: MatrixDataType, const N: usize>(
 #[must_use]
 #[expect(
     clippy::indexing_slicing,
-    reason = "i, j and k come from 0..N, and every array is N × N"
+    reason = "j comes from 0..N, and the factor is N × N"
 )]
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
 )]
 pub fn cholesky_log_det<T: Logarithm, const N: usize>(m: &[[T; N]; N]) -> Option<T> {
+    let l = cholesky(m)?;
+    let half = (0..N).fold(T::zero(), |sum, j| sum + l[j][j].logarithm());
+
+    Some(half + half)
+}
+
+/// The lower Cholesky factor `L` of a symmetric positive-definite matrix, `m = L·Lᵀ`.
+///
+/// Reads only the lower triangle of `m`. Returns `None` if the matrix is not numerically
+/// positive definite, or if a pivot is NaN. `O(N³)`.
+#[must_use]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "i, j and k come from 0..N, and every array is N × N"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
+)]
+pub fn cholesky<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> Option<[[T; N]; N]> {
     let mut l = [[T::zero(); N]; N];
-    let mut half = T::zero();
 
     for j in 0..N {
         let d = m[j][j] - dot(&l[j], &l[j], j);
@@ -257,13 +276,82 @@ pub fn cholesky_log_det<T: Logarithm, const N: usize>(m: &[[T; N]; N]) -> Option
 
         let ljj = d.square_root();
         l[j][j] = ljj;
-        half += ljj.logarithm();
         for i in (0..N).filter(|&i| i > j) {
             l[i][j] = (m[i][j] - dot(&l[i], &l[j], j)) / ljj;
         }
     }
 
-    Some(half + half)
+    Some(l)
+}
+
+/// `L⁻¹·P·L⁻ᵀ` for a symmetric `P` and a lower-triangular `L` with a non-zero diagonal, by
+/// two forward substitutions. The result is symmetrized against rounding. `O(N³)`.
+///
+/// With `P₀ = L·Lᵀ`, its eigenvalues `λ` solve the generalized problem `P·v = λ·P₀·v`, and
+/// its eigenvectors `w` are `Lᵀ·v`.
+#[must_use]
+pub(crate) fn whiten<T: MatrixDataType, const N: usize>(
+    p: &[[T; N]; N],
+    l: &[[T; N]; N],
+) -> [[T; N]; N] {
+    // X = L⁻¹·P; then L⁻¹·Xᵀ = L⁻¹·P·L⁻ᵀ, because P is symmetric.
+    let x = forward_substitute(l, p);
+    symmetrized(&forward_substitute(l, &transposed(&x)))
+}
+
+/// `L⁻¹·B`: solves `L·X = B` column by column for a lower-triangular `L`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "i, k < N from enumerate over N-arrays, and every array is N × N"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
+)]
+fn forward_substitute<T: MatrixDataType, const N: usize>(
+    l: &[[T; N]; N],
+    b: &[[T; N]; N],
+) -> [[T; N]; N] {
+    let mut x = *b;
+    for i in 0..N {
+        for k in 0..i {
+            let factor = l[i][k];
+            let row_k = x[k];
+            for (xi, &xk) in x[i].iter_mut().zip(&row_k) {
+                *xi -= factor * xk;
+            }
+        }
+
+        let lii = l[i][i];
+        for xi in &mut x[i] {
+            *xi = *xi / lii;
+        }
+    }
+
+    x
+}
+
+/// The transpose `mᵀ`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "from_fn yields i, j < N, and m is N × N"
+)]
+fn transposed<T: Copy, const N: usize>(m: &[[T; N]; N]) -> [[T; N]; N] {
+    core::array::from_fn(|i| core::array::from_fn(|j| m[j][i]))
+}
+
+/// `(m + mᵀ)/2`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "from_fn yields i, j < N, and m is N × N"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "MatrixDataType has no checked operators; T defines overflow (see module docs)"
+)]
+fn symmetrized<T: MatrixDataType, const N: usize>(m: &[[T; N]; N]) -> [[T; N]; N] {
+    let two = T::one() + T::one();
+    core::array::from_fn(|i| core::array::from_fn(|j| (m[i][j] + m[j][i]) / two))
 }
 
 /// `Σ_{k < len} a[k]·b[k]`.
@@ -293,6 +381,45 @@ mod tests {
     /// `m·x` for an `N` × `N` matrix.
     fn matvec<const N: usize>(m: &[[f64; N]; N], x: &[f64; N]) -> [f64; N] {
         core::array::from_fn(|i| m[i].iter().zip(x).map(|(a, b)| a * b).sum())
+    }
+
+    /// `a·b` for `N` × `N` matrices.
+    fn matmul<const N: usize>(a: &[[f64; N]; N], b: &[[f64; N]; N]) -> [[f64; N]; N] {
+        core::array::from_fn(|i| core::array::from_fn(|j| (0..N).map(|k| a[i][k] * b[k][j]).sum()))
+    }
+
+    #[test]
+    fn cholesky_reconstructs() {
+        let m = [[4.0, 2.0, 0.4], [2.0, 5.0, 1.0], [0.4, 1.0, 3.0]];
+        let l = cholesky(&m).unwrap();
+        let back = matmul(&l, &transposed(&l));
+        for (r, e) in back.as_flattened().iter().zip(m.as_flattened()) {
+            assert!((r - e).abs() < 1e-12, "{back:?}");
+        }
+        assert!(l[0][1] == 0.0 && l[0][2] == 0.0 && l[1][2] == 0.0);
+        assert!(cholesky(&[[1.0, 2.0], [2.0, 1.0]]).is_none());
+    }
+
+    #[test]
+    fn whiten_solves_the_generalized_problem() {
+        let p0 = [[4.0, 2.0, 0.4], [2.0, 5.0, 1.0], [0.4, 1.0, 3.0]];
+        let p = [[1.0, 0.3, -0.2], [0.3, 2.0, 0.5], [-0.2, 0.5, 0.8]];
+        let l = cholesky(&p0).unwrap();
+        let e = symmetric_eigen(&whiten(&p, &l));
+        for (&lambda, w) in e.values.iter().zip(&e.vectors) {
+            // v = L⁻ᵀ·w by back substitution, then check P·v = λ·P₀·v.
+            let mut v = *w;
+            for i in (0..3).rev() {
+                for k in i + 1..3 {
+                    v[i] -= l[k][i] * v[k];
+                }
+                v[i] /= l[i][i];
+            }
+            let (pv, p0v) = (matvec(&p, &v), matvec(&p0, &v));
+            for (a, b) in pv.iter().zip(&p0v) {
+                assert!((a - lambda * b).abs() < 1e-12, "λ = {lambda}");
+            }
+        }
     }
 
     #[test]
