@@ -97,7 +97,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "miniident"
-version = "0.1.0-alpha.2"
+version = "0.1.0"
 dependencies = [
  "minikalman",
 ]
@@ -113,9 +113,9 @@ dependencies = [
 
 [[package]]
 name = "minikalman"
-version = "0.9.1"
+version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d476e80acda50a0513cb921c2df5ba62540284cd408cb2cd4fc3425c431e4ab"
+checksum = "a336b65f427f5f317a0563e7ecb13e7c108eedf9469fa59ece3ce9ee5f95866e"
 dependencies = [
  "libm",
  "num-traits",
